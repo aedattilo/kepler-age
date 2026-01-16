@@ -12,7 +12,7 @@ class ExoplanetSimulator:
 		n_stars_total: int
 			Total number of stars
         ages_total : array
-            Ages for all stars
+            Ages for all stars   
         teffs_total : array
             Effective temperatures for all stars
         comp_total : array
@@ -64,8 +64,6 @@ class ExoplanetSimulator:
         ages = self.ages_total[c]
         teffs = self.teffs_total[c]
         comp = self.comp_total[c]
-        # print(len(c), n_stars)
-        # print(len(ages), len(teffs))
 
         # Create parameter arrays for binning
         dw_age = np.linspace(0, dw_age, num=len(self.age_bin_edges)-1)
@@ -128,7 +126,7 @@ class ExoplanetSimulator:
         rad_bins = np.clip(rad_bins, 0, comp.shape[2]-1)
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, comp.shape[1]-1)
-        p_det = 10*comp[star_ids, per_bins, rad_bins]  # Convert percentage to probability
+        p_det = 10*comp[star_ids, per_bins, rad_bins]
         detected_mask = np.random.rand(len(radii)) < p_det
         
         # Create histogram
