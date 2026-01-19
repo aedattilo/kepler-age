@@ -37,6 +37,15 @@ class ExoplanetSimulator:
         self.teff_bin_edges = teff_bin_edges
         self.c_radii = c_radii
         self.c_pers = c_pers
+
+    def get_pop(self, context):
+        
+        c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
+        n_stars = int(c.sum())
+        ages = self.ages_total[c]
+        teffs = self.teffs_total[c]
+        comp = self.comp_total[c]
+        return c, n_stars, ages, teffs, comp
         
     def __call__(self, theta, context):
         """
@@ -59,11 +68,7 @@ class ExoplanetSimulator:
          sigma_se, sigma_sn,
          occ_rate) = theta
 
-        c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
-        n_stars = int(c.sum())
-        ages = self.ages_total[c]
-        teffs = self.teffs_total[c]
-        comp = self.comp_total[c]
+        c, n_stars, ages, teffs, comp = self.get_pop(context)
 
         # Create parameter arrays for binning
         dw_age = np.linspace(0, dw_age, num=len(self.age_bin_edges)-1)

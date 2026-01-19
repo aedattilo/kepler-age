@@ -25,6 +25,11 @@ from helper_funcs import *
 
 stellar_fname = sys.argv[1]
 comp_fname = sys.argv[2]
+f_out = sys.argv[3]
+h_dim = int(sys.argv[4])       # 512
+c_layers = int(sys.argv[5])    # 18
+epochs = int(sys.argv[6])      # 50
+batch = int(sys.argv[7])       # 4096
 
 def total_stellar(stellar_fname):
 
@@ -163,6 +168,39 @@ def rad_dist_weighted_by_sample(
 	total_expected = exoplanet_sim(theta, context).sum(axis=(2,1))
 	return total_expected
 
+def plot_posterior_estimates(fig, ax, post_draws, theta):
+    theta_labels = ["w", "dw_age", "dw_teff",
+                    "mu_se", "dmu_se_age", "dmu_se_teff",
+                    "mu_sn", "dmu_sn_age", "dmu_sn_teff",
+                    "sig_se", "sig_sn", "eta"]
+    var = 0
+    for i in range(nrows):
+        for j in range(ncols):
+            ax[i,j].hist(post_draws[:, var], bins=20, histtype='step')
+            ax[i,j].axvline(x=theta[var], linestyle=":")
+            ax[i,j].set_title(theta_labels[var], fontsize=12)
+            var+=1
+
+    return fig, ax
+
+def perform_inference(test_sims, workflow, n_samples):
+
+    posterior_samples = np.empty((test_sims['theta'].shape[0], n_samples, test_sims['theta'][0].shape[0]))
+    for i in range(test['theta'].shape[0]):
+        observed_planet_hist = np.expand_dims(test_sims['x_planets'][i], axis=0)
+        observed_star_hist = np.expand_dims(test_sims['x_stars'][i], axis=0)
+        observed_context = np.expand_dims(test_sims['context'][i], axis=0)
+    
+        observed_data = dict(
+            x_planets=observed_planet_hist,
+            x_stars=observed_star_hist,
+            context=observed_context
+        )
+        # print(observed_planet_hist.shape, observed_star_hist.shape, observed_context.shape)
+    
+        posterior_samples[i, :, :] = workflow.sample(conditions=observed_data, num_samples=n_samples)['theta']
+    return posterior_samples
+
 
 if __name__ == '__main__':
 
@@ -216,27 +254,27 @@ if __name__ == '__main__':
 	star_shape = (len(age_bin_edges)-1,
 				  len(teff_bin_edges)-1)
 
-	summary_net_1d_test = MarginalizedFC_1D2D3D(
+	summary_net_1d = MarginalizedFC_1D2D3D(
 							planet_shape=planet_shape,
 							star_shape=star_shape, 
 	                        dropout_rate=0.1,
-	                        hidden_dim=512
+	                        hidden_dim=h_dim
 	                    )
 
-	inference_net_test = bf.networks.CouplingFlow(
+	inference_net = bf.networks.CouplingFlow(
 	    num_params=12,
-	    num_coupling_layers=18,
+	    num_coupling_layers=c_layers,
 	    coupling_design='interleaved'
 	)
 
-	workflow_test = bf.BasicWorkflow(
+	workflow = bf.BasicWorkflow(
 	    simulator=simulator,
 	    adapter=adapter,
-	    inference_network=inference_net_test,
-	    summary_network=summary_net_1d_test,
+	    inference_network=inference_net,
+	    summary_network=summary_net_1d,
 	    standardize="all",
 	    # initial_learning_rate=
-	    # checkpoint_filepath=f"checkpoints/out20260114_1D2D3D_log.keras"
+	    checkpoint_filepath=f"logCompMC/checkpoints/{f_out}.keras"
 	)
 
 	with open('training-logCompMC.pkl', 'rb') as f:
@@ -244,14 +282,37 @@ if __name__ == '__main__':
 	with open('validation-logCompMC.pkl', 'rb') as f:
 	    validation_data = pickle.load(f)
 
-	history_test = workflow_test.fit_offline(
+	history = workflow.fit_offline(
 	    data=training_data, 
-	    epochs=3, 
-	    batch_size=16384, 
+	    epochs=epochs, 
+	    batch_size=batch, 
 	    validation_data=validation_data,
-	    # early_stopping=True
+	    early_stopping=True
 	)
 
+	workflow.approximator.save(f"logCompMC/models/{f_out}.keras")
+	print(workflow.approximator.summary())
+
+	plt.figure(figsize=(12, 5))
+	plt.plot(history.history['loss'], label=f'Training', linewidth=2)
+	plt.plot(history.history['val_loss'], label=f'Validation', linewidth=2)
+	plt.xlabel('Epoch')
+	plt.ylabel('Loss')
+	plt.title('Training Loss Comparison')
+	plt.legend()
+	plt.grid(alpha=0.3)
+	plt.savefig(f"logCompMC/diagnostics/loss_plots/{f_out}.png")
+
+	test = simulator.sample(10)
+	posterior_samples = perform_inference(test, workflow, 1000)
+
+	nrows = 4
+	ncols = 3
+	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 12), sharey=True)
+	for i in range(10):
+	    _, _ = plot_posterior_estimates(fig, ax, posterior_samples[i], get_theta(test)[i])
+	plt.tight_layout()
+	plt.savefig(f"logCompMC/diagnostics/post_dists/{f_out}.png")
 
 
 
