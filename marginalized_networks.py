@@ -24,17 +24,17 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
         self.pathways_1d = []
         for _ in range(5):
             self.pathways_1d.append([
-                keras.layers.Dense(self.hidden_dim, activation='relu'),
+                keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate),
-                keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
+                keras.layers.Dense(self.hidden_dim, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate)
             ])
 
         # Combination layers
         self.combined = keras.layers.Concatenate()
-        self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
-        self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
-        self.summary_stats = keras.layers.Dense(16, activation='tanh')
+        # self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
+        # self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
+        self.summary_stats = keras.layers.Dense(32, activation='tanh')
 
     def build(self, input_shape):
         """Build method ensures the model can be properly reconstructed."""
@@ -67,10 +67,11 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
             for layer in self.pathways_1d[i]:
                 feat = layer(feat, training=training) if isinstance(layer, keras.layers.Dropout) else layer(feat)
             features.append(feat)
+        # print(len(features))
 
         combined = self.combined(features)
-        combined = self.combined_dense1(combined)
-        combined = self.combined_dropout(combined, training=training)
+        # combined = self.combined_dense1(combined)
+        # combined = self.combined_dropout(combined, training=training)
         return self.summary_stats(combined)
 
     def get_config(self):
@@ -111,9 +112,9 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
         self.pathways_1d = []
         for _ in range(5):
             self.pathways_1d.append([
-                keras.layers.Dense(self.hidden_dim, activation='relu'),
+                keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate),
-                keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
+                keras.layers.Dense(self.hidden_dim, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate)
             ])
 
@@ -121,19 +122,19 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
         self.pathways_2d = []
         for _ in range(4):
             self.pathways_2d.append([
+                keras.layers.Dense(self.hidden_dim * 4, activation='relu'),
+                keras.layers.Dropout(self.dropout_rate),
                 keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate),
                 keras.layers.Dense(self.hidden_dim, activation='relu'),
-                keras.layers.Dropout(self.dropout_rate),
-                keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate)
             ])
 
         # Combination layers
         self.combined = keras.layers.Concatenate()
-        self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
-        self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
-        self.summary_stats = keras.layers.Dense(16, activation='tanh')
+        # self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
+        # self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
+        self.summary_stats = keras.layers.Dense(32, activation='tanh')
 
     def build(self, input_shape):
         """Build method ensures the model can be properly reconstructed."""
@@ -182,8 +183,8 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
             features.append(feat)
 
         combined = self.combined(features)
-        combined = self.combined_dense1(combined)
-        combined = self.combined_dropout(combined, training=training)
+        # combined = self.combined_dense1(combined)
+        # combined = self.combined_dropout(combined, training=training)
         return self.summary_stats(combined)
 
     def get_config(self):
@@ -224,9 +225,9 @@ class MarginalizedFC_1D2D3D(bf.networks.SummaryNetwork):
         self.pathways_1d = []
         for _ in range(5):
             self.pathways_1d.append([
-                keras.layers.Dense(self.hidden_dim, activation='relu'),
+                keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate),
-                keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
+                keras.layers.Dense(self.hidden_dim, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate)
             ])
 
@@ -234,31 +235,31 @@ class MarginalizedFC_1D2D3D(bf.networks.SummaryNetwork):
         self.pathways_2d = []
         for _ in range(4):
             self.pathways_2d.append([
+                keras.layers.Dense(self.hidden_dim * 4, activation='relu'),
+                keras.layers.Dropout(self.dropout_rate),
                 keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate),
                 keras.layers.Dense(self.hidden_dim, activation='relu'),
-                keras.layers.Dropout(self.dropout_rate),
-                keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
                 keras.layers.Dropout(self.dropout_rate)
             ])
 
         # 1 pathway for 3D (full planet histogram)
         self.pathway_3d = [
+            keras.layers.Dense(self.hidden_dim * 8, activation='relu'),
+            keras.layers.Dropout(self.dropout_rate),
             keras.layers.Dense(self.hidden_dim * 4, activation='relu'),
             keras.layers.Dropout(self.dropout_rate),
             keras.layers.Dense(self.hidden_dim * 2, activation='relu'),
             keras.layers.Dropout(self.dropout_rate),
             keras.layers.Dense(self.hidden_dim, activation='relu'),
-            keras.layers.Dropout(self.dropout_rate),
-            keras.layers.Dense(self.hidden_dim // 2, activation='relu'),
             keras.layers.Dropout(self.dropout_rate)
         ]
 
         # Combination layers
         self.combined = keras.layers.Concatenate()
-        self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
-        self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
-        self.summary_stats = keras.layers.Dense(16, activation='tanh')
+        # self.combined_dense1 = keras.layers.Dense(64, activation='tanh')
+        # self.combined_dropout = keras.layers.Dropout(self.dropout_rate)
+        self.summary_stats = keras.layers.Dense(32, activation='tanh')
 
     def build(self, input_shape):
         """Build method ensures the model can be properly reconstructed."""
@@ -315,8 +316,8 @@ class MarginalizedFC_1D2D3D(bf.networks.SummaryNetwork):
         features.append(feat)
 
         combined = self.combined(features)
-        combined = self.combined_dense1(combined)
-        combined = self.combined_dropout(combined, training=training)
+        # combined = self.combined_dense1(combined)
+        # combined = self.combined_dropout(combined, training=training)
         return self.summary_stats(combined)
 
     def get_config(self):

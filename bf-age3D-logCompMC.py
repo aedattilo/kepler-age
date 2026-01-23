@@ -10,6 +10,21 @@ from scipy import interpolate
 from scipy.stats import norm, lognorm, binned_statistic
 from astropy.io import fits
 
+
+# Respect SLURM allocation
+# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+num_cpus = 10
+
+# Force thread usage
+os.environ["OMP_NUM_THREADS"] = str(num_cpus)
+os.environ["MKL_NUM_THREADS"] = str(num_cpus)
+os.environ["OPENBLAS_NUM_THREADS"] = str(num_cpus)
+os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
+os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
+
+os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
+os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+
 # Set backend before importing keras/bayesflow
 if "KERAS_BACKEND" not in os.environ:
 	os.environ["KERAS_BACKEND"] = "tensorflow"
@@ -18,17 +33,24 @@ import bayesflow as bf
 import tensorflow as tf
 tf.config.run_functions_eagerly(True)
 
+# tf.config.threading.set_intra_op_parallelism_threads(num_cpus)
+# tf.config.threading.set_inter_op_parallelism_threads(1)
+
+print("SLURM_CPUS_PER_TASK:", num_cpus)
+print("TF intra-op:", tf.config.threading.get_intra_op_parallelism_threads())
+print("TF inter-op:", tf.config.threading.get_inter_op_parallelism_threads())
+
+
 from marginalized_networks import *
 from ExoplanetSimulatorLogComp_draw import *
 from helper_funcs import *
-# from simulator_funcs import *
 
 stellar_fname = sys.argv[1]
 comp_fname = sys.argv[2]
 f_out = sys.argv[3]
-h_dim = int(sys.argv[4])       # 512
-c_layers = int(sys.argv[5])    # 18
-epochs = int(sys.argv[6])      # 50
+h_dim = int(sys.argv[4])       # 16
+c_layers = int(sys.argv[5])    # 16
+epochs = int(sys.argv[6])      # 200
 batch = int(sys.argv[7])       # 4096
 
 def total_stellar(stellar_fname):
@@ -39,10 +61,10 @@ def total_stellar(stellar_fname):
 	ages_total = stars['Age'].values.copy()
 	teffs_total = stars['teff'].values.copy()
 
-	# ages_total_err = np.max((stars['E_Age'].values,
-	# 						np.abs(stars['e_Age'].values)),
-	# 						axis=0)
-	ages_total_err = ages_total * 0.125
+	ages_total_err = np.max((stars['E_Age'].values,
+							np.abs(stars['e_Age'].values)),
+							axis=0)
+	# ages_total_err = ages_total * 0.125
 	teffs_total_err = np.max((stars['teff_err1'].values,
 							np.abs(stars['teff_err2'].values)),
 							axis=0)
@@ -254,7 +276,7 @@ if __name__ == '__main__':
 	star_shape = (len(age_bin_edges)-1,
 				  len(teff_bin_edges)-1)
 
-	summary_net_1d = MarginalizedFC_1D2D3D(
+	summary_net_1d = MarginalizedFC_1D(
 							planet_shape=planet_shape,
 							star_shape=star_shape, 
 	                        dropout_rate=0.1,
@@ -263,8 +285,7 @@ if __name__ == '__main__':
 
 	inference_net = bf.networks.CouplingFlow(
 	    num_params=12,
-	    num_coupling_layers=c_layers,
-	    coupling_design='interleaved'
+	    depth=c_layers,
 	)
 
 	workflow = bf.BasicWorkflow(
@@ -282,12 +303,28 @@ if __name__ == '__main__':
 	with open('validation-logCompMC.pkl', 'rb') as f:
 	    validation_data = pickle.load(f)
 
+	callback = keras.callbacks.EarlyStopping(monitor='val_loss',
+											patience=5,
+											min_delta=0.05)
+
+	history_0 = workflow.fit_offline(
+	    data=training_data, 
+	    epochs=10, 
+	    batch_size=512,
+	    steps_per_epoch=100,
+	    verbose=2
+	)
+
 	history = workflow.fit_offline(
 	    data=training_data, 
 	    epochs=epochs, 
-	    batch_size=batch, 
+	    batch_size=batch,
+	    shuffle=True,
 	    validation_data=validation_data,
-	    early_stopping=True
+	    validation_steps=100,
+	    validation_freq=2,
+	    callbacks=[callback],
+	    verbose=2
 	)
 
 	workflow.approximator.save(f"logCompMC/models/{f_out}.keras")
@@ -313,13 +350,3 @@ if __name__ == '__main__':
 	    _, _ = plot_posterior_estimates(fig, ax, posterior_samples[i], get_theta(test)[i])
 	plt.tight_layout()
 	plt.savefig(f"logCompMC/diagnostics/post_dists/{f_out}.png")
-
-
-
-
-
-
-
-
-
-

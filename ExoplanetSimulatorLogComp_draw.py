@@ -122,7 +122,12 @@ class ExoplanetSimulator:
                                          scale=np.log10(1 + (sigma_sn/mu_sn_vals[~is_se])**2), size=(~is_se).sum())
         radii = 10**radii
 
-        periods = np.random.uniform(1, 500, size=total_planets)
+        # periods = np.random.uniform(1, 500, size=total_planets)
+        per = np.geomspace(1, 500, 50)
+        pdf_X = np.where(per > 7.6, 1., (per/7.6)**1.9)
+        cum_X = np.cumsum(pdf_X)
+        periods = np.interp(np.random.uniform(cum_X[0],cum_X[-1],total_planets), cum_X, per)
+        
         
         # Apply radius cuts
         mask = (radii > 0.5) & (radii < 22)
@@ -140,7 +145,7 @@ class ExoplanetSimulator:
         rad_bins = np.clip(rad_bins, 0, comp.shape[2]-1)
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, comp.shape[1]-1)
-        p_det = 10*comp[star_ids, per_bins, rad_bins]
+        p_det = comp[star_ids, per_bins, rad_bins]
         detected_mask = np.random.rand(len(radii)) < p_det
         
         # Create histogram
