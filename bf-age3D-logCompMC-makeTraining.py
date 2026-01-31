@@ -13,8 +13,8 @@ from astropy.io import fits
 
 
 # Respect SLURM allocation
-# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
-num_cpus = 10
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+# num_cpus = 10
 
 # Force thread usage
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
@@ -32,14 +32,15 @@ if "KERAS_BACKEND" not in os.environ:
 import keras
 import bayesflow as bf
 import tensorflow as tf
-tf.config.run_functions_eagerly(True)
+# tf.config.run_functions_eagerly(True)
 
 print("SLURM_CPUS_PER_TASK:", num_cpus)
 print("TF intra-op:", tf.config.threading.get_intra_op_parallelism_threads())
 print("TF inter-op:", tf.config.threading.get_inter_op_parallelism_threads())
 
-from ExoplanetSimulatorLogComp_draw import *
+from ExoplanetSimulatorLogComp_drawLogAge import *
 from helper_funcs import *
+from marginalized_networks import *
 
 stellar_fname = sys.argv[1]
 comp_fname = sys.argv[2]
@@ -217,30 +218,18 @@ if __name__ == '__main__':
 	sn_args = dict(planet_shape=planet_shape,
 					star_shape=star_shape, 
 					dropout_rate=0.1,
-					hidden_dim=h_dim,
-					output_dim=o_dim,)
+					hidden_dim=16,
+					output_dim=32,)
 	# set summary network
-	if sn == 1:
-		summary_net = MarginalizedFC_1D(**sn_args)
-	elif sn == 2:
-		summary_net = MarginalizedFC_1D2D(**sn_args)
-	elif sn == 3:
-		summary_net = MarginalizedFC_1D2D3D(**sn_args)
-	elif sn == 4:
-		summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
-	elif sn == 5:
-		summary_net = SimpleMarginalizedFC_1D2D3D(**sn_args)
-	else:
-		summary_net = SimpleMarginalizedFC_1D(**sn_args)
-
+	summary_net = MarginalizedFC_1D(**sn_args)
 	print("BUILT SUMMARY NETWORK. CONFIG:")
 	print(summary_net.get_config())
 
 	inference_net = bf.networks.CouplingFlow(
 		num_params=12,
-		depth=cf_depth,
+		depth=6,
 		transform='affine',
-		subnet_kwargs={'widths':[cf_width],
+		subnet_kwargs={'widths':[16],
 				}
 	)
 
@@ -263,8 +252,8 @@ if __name__ == '__main__':
 			training_data = pickle.dump(f)
 			print("SAVED TRAINING DATA")
 
-	print("SIMULATING VALIDATION DATA.")
-	validation_data = workflow.simulate(500_000)
-	with open('validation-logCompMC-logAge-noErr.pkl', 'wb') as f:
-			training_data = pickle.dump(f)
-			print("SAVED VALIDATION DATA")
+	# print("SIMULATING VALIDATION DATA.")
+	# validation_data = workflow.simulate(500_000)
+	# with open('validation-logCompMC-logAge-noErr.pkl', 'wb') as f:
+	# 		training_data = pickle.dump(f)
+	# 		print("SAVED VALIDATION DATA")

@@ -40,7 +40,7 @@ print("TF inter-op:", tf.config.threading.get_inter_op_parallelism_threads())
 
 
 from marginalized_networks import *
-from ExoplanetSimulatorLogComp_draw import *
+from ExoplanetSimulatorLogComp import *
 from helper_funcs import *
 
 stellar_fname = sys.argv[1]
@@ -342,7 +342,7 @@ if __name__ == '__main__':
 		adapter=adapter,
 		inference_network=inference_net,
 		summary_network=summary_net,
-		standardize="summary_variables",
+		standardize="all",
 		# initial_learning_rate=
 		checkpoint_filepath=f"logCompMC/checkpoints/{f_out}.keras"
 	)
