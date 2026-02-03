@@ -14,7 +14,9 @@ def get_star_hist(sim_dict, n_age, n_teff):
 def get_theta(sim_dict):
     # returns array of shape (batch_size, 12)
     batch_size = sim_dict['theta'].shape[0]
-    return sim_dict['theta'].reshape(batch_size, 12)
+    theta_size = sim_dict['theta'][0].shape[0]
+    # print(theta_size)
+    return sim_dict['theta'].reshape(batch_size, theta_size)
 
 def get_radius_dist(sim_dict, n_rp, n_age, n_teff):
     # returns total summed radius distribution

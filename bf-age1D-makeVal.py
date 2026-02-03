@@ -1,0 +1,301 @@
+import os
+import sys
+import pickle
+import datetime
+
+import numpy as np
+import matplotlib.pyplot as plt
+import pandas as pd
+
+from scipy import interpolate
+from scipy.stats import norm, lognorm, binned_statistic
+from astropy.io import fits
+
+
+# Respect SLURM allocation
+# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+num_cpus = 10
+
+# Force thread usage
+os.environ["OMP_NUM_THREADS"] = str(num_cpus)
+os.environ["MKL_NUM_THREADS"] = str(num_cpus)
+os.environ["OPENBLAS_NUM_THREADS"] = str(num_cpus)
+os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
+os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
+
+os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
+os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+
+# Set backend before importing keras/bayesflow
+if "KERAS_BACKEND" not in os.environ:
+	os.environ["KERAS_BACKEND"] = "tensorflow"
+import keras
+import bayesflow as bf
+import tensorflow as tf
+
+
+from mNetworks_1D import *
+from ExoplanetSimulator_1D import *
+from helper_funcs import *
+
+stellar_fname = sys.argv[1]
+comp_fname = sys.argv[2]
+f_out = sys.argv[3]
+sn = int(sys.argv[4])		   # 0
+h_dim = int(sys.argv[5])       # 16
+o_dim = int(sys.argv[6]) 	   # 32
+cf_depth = int(sys.argv[7])    # 16
+cf_width = int(sys.argv[8])    # 16
+epochs = int(sys.argv[9])      # 200
+batch = int(sys.argv[10])      # 4096
+
+f_out = f_out + "_" + str(sn) + str(h_dim) + str(o_dim) \
+			  + "_" + str(cf_depth) + str(cf_width) \
+			  + "_" + str(epochs) + str(batch)
+
+def total_stellar(stellar_fname):
+
+	stars = pd.read_csv(stellar_fname, delimiter=',')
+	global n_stars_total 
+	n_stars_total = len(stars)
+
+	return n_stars_total
+
+def load_completeness(comp_fname):
+
+	hdulist = fits.open(comp_fname)
+	cumulative_array = hdulist[0].data
+	kiclist= np.asarray(hdulist[1].data, dtype=np.int32)
+	probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1))
+	prihdr = hdulist[0].header
+	min_comp_period = prihdr["MINPER"]
+	max_comp_period = prihdr["MAXPER"]
+	n_comp_period = prihdr["NPER"]
+	min_comp_rp = prihdr["MINRP"]
+	max_comp_rp = prihdr["MAXRP"]
+	n_comp_rp = prihdr["NRP"]
+
+	x = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
+	y = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
+
+	return probtot_FGK, x, y
+
+def prior_fn():
+	# Define bounds for 6 parameters
+	# [w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate]
+	
+	theta = np.array([
+		np.random.uniform(0.25, 0.75),    # w0
+		np.random.uniform(1.0, 1.5),      # mu_se
+		np.random.uniform(2.2, 3.0),      # mu_sn
+		np.random.uniform(0.5, 1.5),      # sigma_se
+		np.random.uniform(0.5, 1.5),      # sigma_sn
+		np.random.uniform(0.5, 2.0)       # occ_rate
+	])
+	
+	return dict(theta=theta)
+
+def meta_fn():
+	# Like n_obs in the linear regression example
+	# Set the number of stars to observe for this batch
+	n_stars = np.random.randint(5_000, n_stars_total)
+	c = np.zeros(n_stars_total, dtype=bool)
+	s = np.random.choice(n_stars_total, n_stars, replace=False)
+	c[s] = True
+	return dict(context=np.packbits(c))
+
+def likelihood_fn(theta, context):
+	# theta: (6,) - single parameter vector
+	# n_stars: scalar - number of stars to observe
+	
+	if not hasattr(theta, 'shape'):
+		theta = np.array(theta)
+	
+	# Get the stellar population for this sample
+	c = np.array(np.unpackbits(context, count=n_stars_total), dtype=bool)
+	
+	# Run simulator to get planet histogram
+	planet_hist, avg_comp = exoplanet_sim(theta, context)
+	
+	return dict(
+		x_planets=planet_hist.flatten(),
+		x_comp=avg_comp.flatten(),
+		context=context
+	)
+
+def get_context_bits(sim_dict):
+	# returns array of shape (batch_size, n_stars_total)
+	batch_size = sim_dict['context'].shape[0]
+	return sim_dict['context'].reshape(
+								batch_size,
+								int(np.ceil((N_STARS_TOTAL)/8))
+								)
+
+def get_context(sim_dict):
+	# returns array of shape (batch_size, n_stars_total)
+	batch_size = sim_dict['context'].shape[0]
+	return np.array(
+					np.unpackbits(
+						sim_dict['context'].reshape(
+							batch_size, int(np.ceil((N_STARS_TOTAL)/8))
+						), count=N_STARS_TOTAL, axis=1
+					), dtype=bool
+			)
+
+def occ_dist_weighted_by_sample(
+		theta, context,
+		age_bin_edges, teff_bin_edges, rp_bin_centers):
+
+	total_expected, _ = exoplanet_sim(theta, context)
+	return total_expected
+
+def rad_dist_weighted_by_sample(
+		theta, context,
+		age_bin_edges, teff_bin_edges, rp_bin_centers):
+
+	total_expected, _  = exoplanet_sim(theta, context).sum(axis=(2,1))
+	return total_expected
+
+def plot_posterior_estimates(fig, ax, post_draws, theta):
+	theta_labels = ["w",
+					"mu_se",
+					"mu_sn",
+					"sig_se", "sig_sn", "eta"]
+	var = 0
+	for i in range(nrows):
+		for j in range(ncols):
+			ax[i,j].hist(post_draws[:, var], bins=20, histtype='step')
+			ax[i,j].axvline(x=theta[var], linestyle=":")
+			ax[i,j].set_title(theta_labels[var], fontsize=12)
+			var+=1
+
+	return fig, ax
+
+def perform_inference(test_sims, workflow, n_samples):
+
+	posterior_samples = np.empty((test_sims['theta'].shape[0],
+									n_samples,
+									test_sims['theta'][0].shape[0]
+								))
+	print(posterior_samples.shape)
+
+	for i in range(test['theta'].shape[0]):
+		observed_planet_hist = np.expand_dims(test_sims['x_planets'][i], axis=0)
+		observed_comp = np.expand_dims(test_sims['x_comp'][i], axis=0)
+		observed_context = np.expand_dims(test_sims['context'][i], axis=0)
+	
+		observed_data = dict(
+			x_planets=observed_planet_hist,
+			x_comp=observed_comp,
+			context=observed_context
+		)
+	
+		posterior_samples[i, :, :] = workflow.sample(
+												conditions=observed_data,
+												num_samples=n_samples)['theta']
+	return posterior_samples
+
+
+if __name__ == '__main__':
+
+	print("STELLAR CATALOG: %s" % stellar_fname)
+	print("COMPLETENESS FILE: %s" % comp_fname)
+	print("OUTPUT FILE: %s" % f_out)
+	print("SUMMARY NETWORK CHOICE: %d" % sn)
+	print("SUMMARY NETWORK HIDDEN DIMENSION: %d" % h_dim)
+	print("SUMMARY NETWORK OUTPUT DIMENSION: %d" % o_dim)
+	print("COUPLING FLOW DEPTH: %d" % cf_depth)
+	print("COUPLING FLOW width: %d" % cf_width)
+	print("MAX TRAINING EPOCHS: %d" % epochs)
+	print("TRAINING BATCH SIZE: %d" % batch)
+
+	N_STARS_TOTAL = total_stellar(stellar_fname)
+
+	completeness, x, y = load_completeness(comp_fname)
+
+	rp_min, rp_max = 0.7, 4.0
+	rp_n_bins = 16
+	rp_bin_edges = np.geomspace(rp_min, rp_max, rp_n_bins + 1)
+	rp_bin_c = 0.5*(rp_bin_edges[1:]+rp_bin_edges[:-1])
+
+########################################################################
+
+	exoplanet_sim = ExoplanetSimulator(
+						N_STARS_TOTAL,
+						completeness,
+						x, y,
+						rp_bin_edges
+					)
+
+	(c, n_stars, comp) = exoplanet_sim.get_pop(meta_fn()['context'])
+
+	simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
+
+	print("CREATED SIMULATOR.")
+
+	sim_draws = simulator.sample(10)
+	print(sim_draws.keys())  # Should have 'theta', 'x_planets', 'x_stars', 'n_stars'
+	print(sim_draws['theta'].shape)  # (10, 12)
+	print(sim_draws['x_planets'].shape)  # (10, n_rp, n_age, n_teff) - normalized planet hist
+	print(sim_draws['x_comp'].shape)  # (10, n_age, n_teff) - normalized stellar hist
+	print(sim_draws['context'].shape)  # (10, 1)
+
+########################################################################
+
+	# Step 4: Define Adapter
+	adapter = (
+		bf.adapters.Adapter()
+		.convert_dtype(from_dtype="float64", to_dtype="float32")
+		.concatenate(["x_planets","x_comp"], into="summary_variables")
+		.rename("theta", "inference_variables")
+		# Optionally condition on n_stars:
+		.rename("context", "inference_conditions")
+	)
+
+	planet_shape = len(rp_bin_edges)-1
+	comp_shape = (len(x), len(y))
+
+	sn_args = dict(planet_shape=planet_shape,
+					comp_shape=comp_shape, 
+					dropout_rate=0.1,
+					hidden_dim=h_dim,
+					output_dim=o_dim,)
+		# set summary network
+	if sn == 0:
+		summary_net = SimpleMarginalizedFC_1D(**sn_args)
+	elif sn == 1:
+		summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
+	elif sn == 2:
+		summary_net = MarginalizedFC_1D(**sn_args)
+	else:
+		summary_net = MarginalizedFC_1D2D(**sn_args)
+
+	print("BUILT SUMMARY NETWORK. CONFIG:")
+	print(summary_net.get_config())
+
+	inference_net = bf.networks.CouplingFlow(
+		num_params=6,
+		depth=cf_depth,
+		transform='affine',
+		subnet_kwargs={'widths':[cf_width],
+				}
+	)
+
+	print("BUILT INFERENCE NETWORK. CONFIG:")
+	print(inference_net.get_config())
+
+	workflow = bf.BasicWorkflow(
+		simulator=simulator,
+		adapter=adapter,
+		inference_network=inference_net,
+		summary_network=summary_net,
+		standardize="all",
+		checkpoint_filepath=f"rad_only/checkpoints/{f_out}.keras"
+	)
+
+	print("CREATED WORKFLOW.")
+
+	validation_data = workflow.simulate(500_000)
+	with open('validation-radOnly.pkl', 'wb') as f:
+		pickle.dump(validation_data, f)
+		print("SAVED VALIDATION DATA")
