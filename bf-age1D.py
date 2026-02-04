@@ -13,8 +13,8 @@ from astropy.io import fits
 
 
 # Respect SLURM allocation
-# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
-num_cpus = 10
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+# num_cpus = 10
 
 # Force thread usage
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
@@ -231,7 +231,7 @@ if __name__ == '__main__':
 
 	simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
 
-	print("CREATED SIMULATOR.")
+	print("CREATED SIMULATOR.", flush=True)
 
 	sim_draws = simulator.sample(10)
 	print(sim_draws.keys())  # Should have 'theta', 'x_planets', 'x_stars', 'n_stars'
@@ -294,7 +294,7 @@ if __name__ == '__main__':
 		checkpoint_filepath=f"rad_only/checkpoints/{f_out}.keras"
 	)
 
-	print("CREATED WORKFLOW.")
+	print("CREATED WORKFLOW.", flush=True)
 
 	with open('training-radOnly.pkl', 'rb') as f:
 		training_data = pickle.load(f)
@@ -322,7 +322,7 @@ if __name__ == '__main__':
 		verbose=2
 	)
 
-	print("****** TRAINING ******")
+	print("****** TRAINING ******", flush=True)
 
 	log_dir = os.path.join(
 		"rad_only",
@@ -354,7 +354,12 @@ if __name__ == '__main__':
 		verbose=2
 	)
 
-	print("****** COMPLETED TRAINING ******")
+	print("****** COMPLETED TRAINING ******", flush=True)
+
+	workflow.approximator.save(f"rad_only/models/{f_out}.keras")
+	print(workflow.approximator.summary())
+
+	print("****** SAVED MODEL ******", flush=True)
 
 ########################################################################
 
