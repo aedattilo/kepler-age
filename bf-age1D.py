@@ -264,9 +264,9 @@ if __name__ == '__main__':
 	# set summary network
 	if sn == 0:
 		summary_net = SimpleMarginalizedFC_1D(**sn_args)
-	elif:
+	elif sn == 1:
 		summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
-	elif:
+	elif sn == 2:
 		summary_net = MarginalizedFC_1D(**sn_args)
 	else:
 		summary_net = MarginalizedFC_1D2D(**sn_args)
@@ -295,6 +295,21 @@ if __name__ == '__main__':
 	)
 
 	print("CREATED WORKFLOW.", flush=True)
+
+	##################################################################
+
+	# training_data = workflow.simulate(100_000)
+	# validation_data = workflow.simulate(100_000)
+
+	# with open('training-radOnly.pkl', 'wb') as f:
+	# 	pickle.dump(training_data, f)
+	# 	print("SAVED TRAINING DATA")
+	# with open('validation-radOnly.pkl', 'wb') as f:
+	# 	pickle.dump(validation_data, f)
+	# 	print("SAVED VALIDATION DATA")
+
+	##################################################################
+
 
 	with open('training-radOnly.pkl', 'rb') as f:
 		training_data = pickle.load(f)
@@ -397,11 +412,11 @@ if __name__ == '__main__':
 
 	nrows = 2
 	ncols = 3
-	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 12), sharey=True)
+	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 7), sharey=True)
 	for i in range(10):
 		_, _ = plot_posterior_estimates(fig, ax,
 						posterior_samples[i], get_theta(test)[i])
-	plt.title(f_out)
+	plt.suptitle(f_out)
 	plt.tight_layout()
 	plt.savefig(f"rad_only/diagnostics/post_dists/{f_out}.png")
 
