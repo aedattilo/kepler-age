@@ -13,8 +13,8 @@ from astropy.io import fits
 
 
 # Respect SLURM allocation
-# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
-num_cpus = 10
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+# num_cpus = 10
 
 # Force thread usage
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
@@ -88,8 +88,8 @@ def prior_fn():
 		np.random.uniform(0.25, 0.75),    # w0
 		np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
-		np.random.uniform(0.5, 1.5),      # sigma_se
-		np.random.uniform(0.5, 1.5),      # sigma_sn
+		np.random.uniform(0.5, 1.),       # sigma_se
+		np.random.uniform(0.5, 1.),       # sigma_sn
 		np.random.uniform(0.5, 2.0)       # occ_rate
 	])
 	
@@ -98,7 +98,7 @@ def prior_fn():
 def meta_fn():
 	# Like n_obs in the linear regression example
 	# Set the number of stars to observe for this batch
-	n_stars = np.random.randint(5_000, n_stars_total)
+	n_stars = np.random.randint(1_000, n_stars_total)
 	c = np.zeros(n_stars_total, dtype=bool)
 	s = np.random.choice(n_stars_total, n_stars, replace=False)
 	c[s] = True
@@ -231,7 +231,7 @@ if __name__ == '__main__':
 
 	simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
 
-	print("CREATED SIMULATOR.")
+	print("CREATED SIMULATOR.", flush=True)
 
 	sim_draws = simulator.sample(10)
 	print(sim_draws.keys())  # Should have 'theta', 'x_planets', 'x_stars', 'n_stars'
@@ -260,15 +260,16 @@ if __name__ == '__main__':
 					dropout_rate=0.1,
 					hidden_dim=h_dim,
 					output_dim=o_dim,)
-		# set summary network
+	
+	# set summary network
 	if sn == 0:
 		summary_net = SimpleMarginalizedFC_1D(**sn_args)
-	elif sn == 1:
-		summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
-	elif sn == 2:
-		summary_net = MarginalizedFC_1D(**sn_args)
+	# elif sn == 1:
+	# 	summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
+	# elif sn == 2:
+	# 	summary_net = MarginalizedFC_1D(**sn_args)
 	else:
-		summary_net = MarginalizedFC_1D2D(**sn_args)
+		summary_net = SimpleMarginalizedFC_1D(**sn_args)
 
 	print("BUILT SUMMARY NETWORK. CONFIG:")
 	print(summary_net.get_config())
@@ -276,9 +277,9 @@ if __name__ == '__main__':
 	inference_net = bf.networks.CouplingFlow(
 		num_params=6,
 		depth=cf_depth,
-		transform='affine',
-		subnet_kwargs={'widths':[cf_width],
-				}
+		transform='spline',
+		# subnet_kwargs={'widths':[cf_width],
+		# 		}
 	)
 
 	print("BUILT INFERENCE NETWORK. CONFIG:")
@@ -290,12 +291,16 @@ if __name__ == '__main__':
 		inference_network=inference_net,
 		summary_network=summary_net,
 		standardize="all",
-		checkpoint_filepath=f"rad_only/checkpoints/{f_out}.keras"
+		# checkpoint_filepath=f"splineflow/checkpoints/{f_out}.keras"
 	)
 
-	print("CREATED WORKFLOW.")
+	print("CREATED WORKFLOW.", flush=True)
+
+	##################################################################
 
 	validation_data = workflow.simulate(500_000)
-	with open('validation-radOnly.pkl', 'wb') as f:
+
+	with open('validation-splineflow.pkl', 'wb') as f:
 		pickle.dump(validation_data, f)
 		print("SAVED VALIDATION DATA")
+

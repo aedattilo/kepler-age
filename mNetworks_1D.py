@@ -1,4 +1,5 @@
 import keras
+import tensorflow as tf
 import bayesflow as bf
 import numpy as np
 
@@ -6,6 +7,7 @@ import numpy as np
 class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 	def __init__(self,
 				planet_shape,
+				rad_bins,
 				comp_shape,
 				dropout_rate=0.1,
 				hidden_dim=16,
@@ -14,6 +16,7 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 
 		super().__init__(**kwargs)
 		self.planet_shape = planet_shape
+		self.rad_bins = rad_bins
 		self.comp_shape = tuple(comp_shape)
 		self.dropout_rate = dropout_rate
 		self.hidden_dim = hidden_dim
@@ -25,6 +28,82 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 
 		self._build_layers()
 
+	@staticmethod
+	def compute_bimodal_metrics_tf(hist, bin_edges, valley):
+		"""
+		Vectorized bimodal statistics computed inside a Keras model.
+
+		Parameters
+		----------
+		hist : tf.Tensor
+			Shape (batch_size, n_bins)
+			Radius histogram counts.
+
+		bin_edges : array-like
+			Length n_bins + 1
+
+		valley : float
+			Radius valley separating super-Earths and sub-Neptunes.
+
+		Returns
+		-------
+		tf.Tensor
+			Shape (batch_size, 6)
+
+			[mu_se, var_se,
+			 mu_sn, var_sn,
+			 frac_se, frac_sn]
+		"""
+
+		hist = tf.cast(hist, tf.float32)
+		bin_edges = tf.convert_to_tensor(bin_edges, dtype=tf.float32)
+		bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])  # (n_bins,)
+
+		# Expand for broadcasting
+		centers = tf.expand_dims(bin_centers, axis=0)  # (1, n_bins)
+
+		se_mask = tf.cast(bin_centers < valley, tf.float32)
+		se_mask = tf.expand_dims(se_mask, 0)
+		sn_mask = tf.cast(bin_centers >= valley, tf.float32)
+		sn_mask = tf.expand_dims(sn_mask, 0)
+
+		se_counts = hist * se_mask
+		sn_counts = hist * sn_mask
+
+		# Totals
+		se_total = tf.reduce_sum(se_counts, axis=1, keepdims=True)
+		sn_total = tf.reduce_sum(sn_counts, axis=1, keepdims=True)
+		total = tf.reduce_sum(hist, axis=1, keepdims=True)
+
+		eps = 1e-8  # numerical stability
+
+		mu_se = tf.reduce_sum(se_counts * centers, axis=1, keepdims=True) \
+				/ (se_total + eps)
+
+		mu_sn = tf.reduce_sum(sn_counts * centers, axis=1, keepdims=True) \
+				/ (sn_total + eps)
+
+		var_se = tf.reduce_sum(
+						se_counts * tf.square(centers - mu_se),
+						axis=1,
+						keepdims=True
+					) / (se_total + eps)
+
+		var_sn = tf.reduce_sum(
+						sn_counts * tf.square(centers - mu_sn),
+						axis=1,
+						keepdims=True
+					) / (sn_total + eps)
+
+		frac_se = se_total / (total + eps)
+		frac_sn = sn_total / (total + eps)
+
+		return tf.concat([mu_se, var_se,
+						mu_sn, var_sn,
+						frac_se, frac_sn
+						], axis=1)
+
+
 	def _build_layers(self):
 		"""Builds all the internal layers. This is called by __init__ and build()."""
 
@@ -34,6 +113,11 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 			self.pathways_1d.append([
 				keras.layers.Dense(self.hidden_dim, activation='relu')
 			])
+
+		self.bimodal_encoder = tf.keras.Sequential([
+		    tf.keras.layers.Dense(16, activation="swish"),
+		    tf.keras.layers.Dense(16, activation="swish")
+		])
 
 		# Combination layers
 		self.combined = keras.layers.Concatenate()
@@ -54,6 +138,21 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 										(batch_size, *self.comp_shape)
 								)
 
+		# radius_hist = summary_variables[:, :self.n_radius_bins]
+		# print(self.rad_bins)
+		# print(x_planets_flat)
+
+		bimodal_metrics = self.compute_bimodal_metrics_tf(
+			x_planets_flat,
+			self.rad_bins,
+			valley=1.8
+		)
+		# print(bimodal_metrics)
+		# print(bimodal_metrics.shape)
+
+		bimodal_features = self.bimodal_encoder(bimodal_metrics)
+		# print(bimodal_features)
+
 		# 1D marginals
 		marginals_1d = [
 			x_planets,
@@ -71,6 +170,8 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 			features.append(feat)
 		# print(len(features))
 
+		features.append(bimodal_features)
+
 		combined = self.combined(features)
 		return self.summary_stats(combined)
 
@@ -79,6 +180,7 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 		config = super().get_config()
 		config.update({
 			"planet_shape": self.planet_shape,
+			"rad_bins": self.rad_bins.tolist(),
 			"comp_shape": self.comp_shape,
 			"dropout_rate": self.dropout_rate,
 			"hidden_dim": self.hidden_dim,
@@ -95,6 +197,7 @@ class SimpleMarginalizedFC_1D(bf.networks.SummaryNetwork):
 class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 	def __init__(self,
 				planet_shape,
+				rad_bins,
 				comp_shape,
 				dropout_rate=0.1,
 				hidden_dim=16,
@@ -103,6 +206,7 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 
 		super().__init__(**kwargs)
 		self.planet_shape = planet_shape
+		self.rad_bins = rad_bins
 		self.comp_shape = tuple(comp_shape)
 		self.dropout_rate = dropout_rate
 		self.hidden_dim = hidden_dim
@@ -113,6 +217,81 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		self.n_rad, self.n_per = self.comp_shape
 
 		self._build_layers()
+
+	@staticmethod
+	def compute_bimodal_metrics_tf(hist, bin_edges, valley):
+		"""
+		Vectorized bimodal statistics computed inside a Keras model.
+
+		Parameters
+		----------
+		hist : tf.Tensor
+			Shape (batch_size, n_bins)
+			Radius histogram counts.
+
+		bin_edges : array-like
+			Length n_bins + 1
+
+		valley : float
+			Radius valley separating super-Earths and sub-Neptunes.
+
+		Returns
+		-------
+		tf.Tensor
+			Shape (batch_size, 6)
+
+			[mu_se, var_se,
+			 mu_sn, var_sn,
+			 frac_se, frac_sn]
+		"""
+
+		hist = tf.cast(hist, tf.float32)
+		bin_edges = tf.convert_to_tensor(bin_edges, dtype=tf.float32)
+		bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])  # (n_bins,)
+
+		# Expand for broadcasting
+		centers = tf.expand_dims(bin_centers, axis=0)  # (1, n_bins)
+
+		se_mask = tf.cast(bin_centers < valley, tf.float32)
+		se_mask = tf.expand_dims(se_mask, 0)
+		sn_mask = tf.cast(bin_centers >= valley, tf.float32)
+		sn_mask = tf.expand_dims(sn_mask, 0)
+
+		se_counts = hist * se_mask
+		sn_counts = hist * sn_mask
+
+		# Totals
+		se_total = tf.reduce_sum(se_counts, axis=1, keepdims=True)
+		sn_total = tf.reduce_sum(sn_counts, axis=1, keepdims=True)
+		total = tf.reduce_sum(hist, axis=1, keepdims=True)
+
+		eps = 1e-8  # numerical stability
+
+		mu_se = tf.reduce_sum(se_counts * centers, axis=1, keepdims=True) \
+				/ (se_total + eps)
+
+		mu_sn = tf.reduce_sum(sn_counts * centers, axis=1, keepdims=True) \
+				/ (sn_total + eps)
+
+		var_se = tf.reduce_sum(
+			se_counts * tf.square(centers - mu_se),
+			axis=1,
+			keepdims=True
+		) / (se_total + eps)
+
+		var_sn = tf.reduce_sum(
+			sn_counts * tf.square(centers - mu_sn),
+			axis=1,
+			keepdims=True
+		) / (sn_total + eps)
+
+		frac_se = se_total / (total + eps)
+		frac_sn = sn_total / (total + eps)
+
+		return tf.concat([mu_se, var_se,
+						mu_sn, var_sn,
+						frac_se, frac_sn
+						], axis=1)
 
 	def _build_layers(self):
 		"""Builds all the internal layers. This is called by __init__ and build()."""
@@ -130,6 +309,11 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 			keras.layers.Dropout(self.dropout_rate),
 			keras.layers.Dense(self.hidden_dim, activation='relu')
 		]
+
+		self.bimodal_encoder = tf.keras.Sequential([
+		    tf.keras.layers.Dense(16, activation="swish"),
+		    tf.keras.layers.Dense(16, activation="swish")
+		])
 
 		# Combination layers
 		self.combined = keras.layers.Concatenate()
@@ -149,6 +333,16 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		x_comp = keras.ops.reshape(x_comp_flat,
 										(batch_size, *self.comp_shape)
 								)
+
+		bimodal_metrics = self.compute_bimodal_metrics_tf(
+			x_planets_flat,
+			self.rad_bins,
+			valley=1.8
+		)
+		# print(bimodal_metrics)
+		# print(bimodal_metrics.shape)
+
+		bimodal_features = self.bimodal_encoder(bimodal_metrics)
 
 		# 1D marginals
 		marginals_1d = [
@@ -174,6 +368,8 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 			feat = layer(feat, training=training) if isinstance(layer, keras.layers.Dropout) else layer(feat)
 		features.append(feat)
 
+		features.append(bimodal_features)
+
 		combined = self.combined(features)
 		return self.summary_stats(combined)
 
@@ -182,6 +378,7 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		config = super().get_config()
 		config.update({
 			"planet_shape": self.planet_shape,
+			"rad_bins": self.rad_bins.tolist(),
 			"comp_shape": self.comp_shape,
 			"dropout_rate": self.dropout_rate,
 			"hidden_dim": self.hidden_dim,
@@ -198,6 +395,7 @@ class SimpleMarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 	def __init__(self,
 				planet_shape,
+				rad_bins,
 				comp_shape,
 				dropout_rate=0.1,
 				hidden_dim=16,
@@ -206,6 +404,7 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 
 		super().__init__(**kwargs)
 		self.planet_shape = planet_shape
+		self.rad_bins = rad_bins
 		self.comp_shape = tuple(comp_shape)
 		self.dropout_rate = dropout_rate
 		self.hidden_dim = hidden_dim
@@ -217,6 +416,80 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 
 		self._build_layers()
 
+	@staticmethod
+	def compute_bimodal_metrics_tf(hist, bin_edges, valley):
+		"""
+		Vectorized bimodal statistics computed inside a Keras model.
+
+		Parameters
+		----------
+		hist : tf.Tensor
+			Shape (batch_size, n_bins)
+			Radius histogram counts.
+
+		bin_edges : array-like
+			Length n_bins + 1
+
+		valley : float
+			Radius valley separating super-Earths and sub-Neptunes.
+
+		Returns
+		-------
+		tf.Tensor
+			Shape (batch_size, 6)
+
+			[mu_se, var_se,
+			 mu_sn, var_sn,
+			 frac_se, frac_sn]
+		"""
+
+		hist = tf.cast(hist, tf.float32)
+		bin_edges = tf.convert_to_tensor(bin_edges, dtype=tf.float32)
+		bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])  # (n_bins,)
+
+		# Expand for broadcasting
+		centers = tf.expand_dims(bin_centers, axis=0)  # (1, n_bins)
+
+		se_mask = tf.cast(bin_centers < valley, tf.float32)
+		se_mask = tf.expand_dims(se_mask, 0)
+		sn_mask = tf.cast(bin_centers >= valley, tf.float32)
+		sn_mask = tf.expand_dims(sn_mask, 0)
+
+		se_counts = hist * se_mask
+		sn_counts = hist * sn_mask
+
+		# Totals
+		se_total = tf.reduce_sum(se_counts, axis=1, keepdims=True)
+		sn_total = tf.reduce_sum(sn_counts, axis=1, keepdims=True)
+		total = tf.reduce_sum(hist, axis=1, keepdims=True)
+
+		eps = 1e-8  # numerical stability
+
+		mu_se = tf.reduce_sum(se_counts * centers, axis=1, keepdims=True) \
+				/ (se_total + eps)
+
+		mu_sn = tf.reduce_sum(sn_counts * centers, axis=1, keepdims=True) \
+				/ (sn_total + eps)
+
+		var_se = tf.reduce_sum(
+			se_counts * tf.square(centers - mu_se),
+			axis=1,
+			keepdims=True
+		) / (se_total + eps)
+
+		var_sn = tf.reduce_sum(
+			sn_counts * tf.square(centers - mu_sn),
+			axis=1,
+			keepdims=True
+		) / (sn_total + eps)
+
+		frac_se = se_total / (total + eps)
+		frac_sn = sn_total / (total + eps)
+
+		return tf.concat([mu_se, var_se,
+						mu_sn, var_sn,
+						frac_se, frac_sn
+						], axis=1)
 	def _build_layers(self):
 		"""Builds all the internal layers. This is called by __init__ and build()."""
 
@@ -228,6 +501,11 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 				keras.layers.Dropout(self.dropout_rate),
 				keras.layers.Dense(self.hidden_dim, activation='relu')
 			])
+
+		self.bimodal_encoder = tf.keras.Sequential([
+		    tf.keras.layers.Dense(16, activation="swish"),
+		    tf.keras.layers.Dense(16, activation="swish")
+		])
 
 		# Combination layers
 		self.combined = keras.layers.Concatenate()
@@ -248,6 +526,16 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 		x_comp = keras.ops.reshape(x_comp_flat,
 										(batch_size, *self.comp_shape)
 								)
+
+		bimodal_metrics = self.compute_bimodal_metrics_tf(
+			x_planets_flat,
+			self.rad_bins,
+			valley=1.8
+		)
+		# print(bimodal_metrics)
+		# print(bimodal_metrics.shape)
+
+		bimodal_features = self.bimodal_encoder(bimodal_metrics)
 
 		# 1D marginals
 		marginals_1d = [
@@ -266,6 +554,8 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 			features.append(feat)
 		# print(len(features))
 
+		features.append(bimodal_features)
+
 		combined = self.combined(features)
 		combined = self.combined_dense1(combined)
 		return self.summary_stats(combined)
@@ -275,6 +565,7 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 		config = super().get_config()
 		config.update({
 			"planet_shape": self.planet_shape,
+			"rad_bins": self.rad_bins.tolist(),
 			"comp_shape": self.comp_shape,
 			"dropout_rate": self.dropout_rate,
 			"hidden_dim": self.hidden_dim,
@@ -291,6 +582,7 @@ class MarginalizedFC_1D(bf.networks.SummaryNetwork):
 class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 	def __init__(self,
 				planet_shape,
+				rad_bins,
 				comp_shape,
 				dropout_rate=0.1,
 				hidden_dim=16,
@@ -299,6 +591,7 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 
 		super().__init__(**kwargs)
 		self.planet_shape = planet_shape
+		self.rad_bins = rad_bins
 		self.comp_shape = tuple(comp_shape)
 		self.dropout_rate = dropout_rate
 		self.hidden_dim = hidden_dim
@@ -309,6 +602,81 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		self.n_rad, self.n_per = self.comp_shape
 
 		self._build_layers()
+
+	@staticmethod
+	def compute_bimodal_metrics_tf(hist, bin_edges, valley):
+		"""
+		Vectorized bimodal statistics computed inside a Keras model.
+
+		Parameters
+		----------
+		hist : tf.Tensor
+			Shape (batch_size, n_bins)
+			Radius histogram counts.
+
+		bin_edges : array-like
+			Length n_bins + 1
+
+		valley : float
+			Radius valley separating super-Earths and sub-Neptunes.
+
+		Returns
+		-------
+		tf.Tensor
+			Shape (batch_size, 6)
+
+			[mu_se, var_se,
+			 mu_sn, var_sn,
+			 frac_se, frac_sn]
+		"""
+
+		hist = tf.cast(hist, tf.float32)
+		bin_edges = tf.convert_to_tensor(bin_edges, dtype=tf.float32)
+		bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])  # (n_bins,)
+
+		# Expand for broadcasting
+		centers = tf.expand_dims(bin_centers, axis=0)  # (1, n_bins)
+
+		se_mask = tf.cast(bin_centers < valley, tf.float32)
+		se_mask = tf.expand_dims(se_mask, 0)
+		sn_mask = tf.cast(bin_centers >= valley, tf.float32)
+		sn_mask = tf.expand_dims(sn_mask, 0)
+
+		se_counts = hist * se_mask
+		sn_counts = hist * sn_mask
+
+		# Totals
+		se_total = tf.reduce_sum(se_counts, axis=1, keepdims=True)
+		sn_total = tf.reduce_sum(sn_counts, axis=1, keepdims=True)
+		total = tf.reduce_sum(hist, axis=1, keepdims=True)
+
+		eps = 1e-8  # numerical stability
+
+		mu_se = tf.reduce_sum(se_counts * centers, axis=1, keepdims=True) \
+				/ (se_total + eps)
+
+		mu_sn = tf.reduce_sum(sn_counts * centers, axis=1, keepdims=True) \
+				/ (sn_total + eps)
+
+		var_se = tf.reduce_sum(
+			se_counts * tf.square(centers - mu_se),
+			axis=1,
+			keepdims=True
+		) / (se_total + eps)
+
+		var_sn = tf.reduce_sum(
+			sn_counts * tf.square(centers - mu_sn),
+			axis=1,
+			keepdims=True
+		) / (sn_total + eps)
+
+		frac_se = se_total / (total + eps)
+		frac_sn = sn_total / (total + eps)
+
+		return tf.concat([mu_se, var_se,
+						mu_sn, var_sn,
+						frac_se, frac_sn
+						], axis=1)
 
 	def _build_layers(self):
 		"""Builds all the internal layers. This is called by __init__ and build()."""
@@ -329,6 +697,11 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 			keras.layers.Dense(self.hidden_dim, activation='relu')
 		]
 
+		self.bimodal_encoder = tf.keras.Sequential([
+		    tf.keras.layers.Dense(16, activation="swish"),
+		    tf.keras.layers.Dense(16, activation="swish")
+		])
+
 		# Combination layers
 		self.combined = keras.layers.Concatenate()
 		self.combined_dense1 = keras.layers.Dense(self.output_dim, activation='tanh')
@@ -348,6 +721,16 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		x_comp = keras.ops.reshape(x_comp_flat,
 										(batch_size, *self.comp_shape)
 								)
+
+		bimodal_metrics = self.compute_bimodal_metrics_tf(
+			x_planets_flat,
+			self.rad_bins,
+			valley=1.8
+		)
+		# print(bimodal_metrics)
+		# print(bimodal_metrics.shape)
+
+		bimodal_features = self.bimodal_encoder(bimodal_metrics)
 
 		# 1D marginals
 		marginals_1d = [
@@ -373,6 +756,8 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 			feat = layer(feat, training=training) if isinstance(layer, keras.layers.Dropout) else layer(feat)
 		features.append(feat)
 
+		features.append(bimodal_features)
+
 		combined = self.combined(features)
 		combined = self.combined_dense1(combined)
 		return self.summary_stats(combined)
@@ -382,6 +767,7 @@ class MarginalizedFC_1D2D(bf.networks.SummaryNetwork):
 		config = super().get_config()
 		config.update({
 			"planet_shape": self.planet_shape,
+			"rad_bins": self.rad_bins.tolist(),
 			"comp_shape": self.comp_shape,
 			"dropout_rate": self.dropout_rate,
 			"hidden_dim": self.hidden_dim,

@@ -103,7 +103,7 @@ class ExoplanetSimulator:
         if total_planets == 0:
             return self._empty_histogram(), avg_comp
         
-        star_ids = np.repeat(np.arange(n_stars), n_planets_per_star)
+        star_ids = np.repeat(np.arange(n_stars_total)[c], n_planets_per_star)
             
         is_se = np.random.rand(total_planets) < w0
         
@@ -139,11 +139,11 @@ class ExoplanetSimulator:
         rad_bins = np.clip(rad_bins, 0, comp.shape[2]-1)
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, comp.shape[1]-1)
-        p_det = comp[star_ids, per_bins, rad_bins]
+        p_det = 10 * comp[star_ids, per_bins, rad_bins]
         detected_mask = np.random.rand(len(radii)) < p_det
         
         # Create histogram
-        planet_hist, _ = np.histogram(radii, bins=self.rp_bin_edges)
+        planet_hist, _ = np.histogram(radii[detected_mask], bins=self.rp_bin_edges)
         
         return planet_hist, avg_comp
     

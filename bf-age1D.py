@@ -88,8 +88,8 @@ def prior_fn():
 		np.random.uniform(0.25, 0.75),    # w0
 		np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
-		np.random.uniform(0.5, 1.5),      # sigma_se
-		np.random.uniform(0.5, 1.5),      # sigma_sn
+		np.random.uniform(0.5, 1.),       # sigma_se
+		np.random.uniform(0.5, 1.),       # sigma_sn
 		np.random.uniform(0.5, 2.0)       # occ_rate
 	])
 	
@@ -98,7 +98,7 @@ def prior_fn():
 def meta_fn():
 	# Like n_obs in the linear regression example
 	# Set the number of stars to observe for this batch
-	n_stars = np.random.randint(5_000, n_stars_total)
+	n_stars = np.random.randint(1_000, n_stars_total)
 	c = np.zeros(n_stars_total, dtype=bool)
 	s = np.random.choice(n_stars_total, n_stars, replace=False)
 	c[s] = True
@@ -264,12 +264,12 @@ if __name__ == '__main__':
 	# set summary network
 	if sn == 0:
 		summary_net = SimpleMarginalizedFC_1D(**sn_args)
-	elif sn == 1:
-		summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
-	elif sn == 2:
-		summary_net = MarginalizedFC_1D(**sn_args)
+	# elif sn == 1:
+	# 	summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
+	# elif sn == 2:
+	# 	summary_net = MarginalizedFC_1D(**sn_args)
 	else:
-		summary_net = MarginalizedFC_1D2D(**sn_args)
+		summary_net = SimpleMarginalizedFC_1D(**sn_args)
 
 	print("BUILT SUMMARY NETWORK. CONFIG:")
 	print(summary_net.get_config())
@@ -277,9 +277,9 @@ if __name__ == '__main__':
 	inference_net = bf.networks.CouplingFlow(
 		num_params=6,
 		depth=cf_depth,
-		transform='affine',
-		subnet_kwargs={'widths':[cf_width],
-				}
+		transform='spline',
+		# subnet_kwargs={'widths':[cf_width],
+		# 		}
 	)
 
 	print("BUILT INFERENCE NETWORK. CONFIG:")
@@ -291,7 +291,7 @@ if __name__ == '__main__':
 		inference_network=inference_net,
 		summary_network=summary_net,
 		standardize="all",
-		checkpoint_filepath=f"rad_only/checkpoints/{f_out}.keras"
+		checkpoint_filepath=f"splineflow/checkpoints/{f_out}.keras"
 	)
 
 	print("CREATED WORKFLOW.", flush=True)
@@ -311,10 +311,10 @@ if __name__ == '__main__':
 	##################################################################
 
 
-	with open('training-radOnly.pkl', 'rb') as f:
+	with open('training-splineflow.pkl', 'rb') as f:
 		training_data = pickle.load(f)
 		print("LOADED IN TRAINING DATA")
-	with open('validation-radOnly.pkl', 'rb') as f:
+	with open('validation-splineflow.pkl', 'rb') as f:
 		validation_data = pickle.load(f)
 		print("LOADED IN VALIDATION DATA")
 
@@ -340,7 +340,7 @@ if __name__ == '__main__':
 	print("****** TRAINING ******", flush=True)
 
 	log_dir = os.path.join(
-		"rad_only",
+		"splineflow",
 		"tb",
 		datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 	)
@@ -371,7 +371,7 @@ if __name__ == '__main__':
 
 	print("****** COMPLETED TRAINING ******", flush=True)
 
-	workflow.approximator.save(f"rad_only/models/{f_out}.keras")
+	workflow.approximator.save(f"splineflow/models/{f_out}.keras")
 	print(workflow.approximator.summary())
 
 	print("****** SAVED MODEL ******", flush=True)
@@ -403,7 +403,7 @@ if __name__ == '__main__':
 	plt.grid(alpha=0.3)
 	plt.title(f_out)
 	plt.tight_layout()
-	plt.savefig(f"rad_only/diagnostics/loss_plots/{f_out}.png")
+	plt.savefig(f"splineflow/diagnostics/loss_plots/{f_out}.png")
 
 ########################################################################
 
@@ -418,6 +418,6 @@ if __name__ == '__main__':
 						posterior_samples[i], get_theta(test)[i])
 	plt.suptitle(f_out)
 	plt.tight_layout()
-	plt.savefig(f"rad_only/diagnostics/post_dists/{f_out}.png")
+	plt.savefig(f"splineflow/diagnostics/post_dists/{f_out}.png")
 
 ########################################################################
