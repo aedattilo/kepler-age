@@ -49,7 +49,7 @@ class ExoplanetSimulator:
         """
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness[c]
+        comp = self.completeness
 
         return c, n_stars, comp
 
@@ -68,7 +68,7 @@ class ExoplanetSimulator:
         """
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness
+        comp = self.completeness[c]
 
         return np.sum(comp, axis=0)/n_stars
         
