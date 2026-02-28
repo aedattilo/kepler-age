@@ -256,7 +256,8 @@ if __name__ == '__main__':
 	comp_shape = (len(x), len(y))
 
 	sn_args = dict(planet_shape=planet_shape,
-					comp_shape=comp_shape, 
+					comp_shape=comp_shape,
+					rad_bins=rp_bin_edges, 
 					dropout_rate=0.1,
 					hidden_dim=h_dim,
 					output_dim=o_dim,)

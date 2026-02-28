@@ -68,7 +68,7 @@ class ExoplanetSimulator:
         """
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness[c]
+        comp = self.completeness
 
         return np.sum(comp, axis=0)/n_stars
         
@@ -139,7 +139,7 @@ class ExoplanetSimulator:
         rad_bins = np.clip(rad_bins, 0, comp.shape[2]-1)
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, comp.shape[1]-1)
-        p_det = 10 * comp[star_ids, per_bins, rad_bins]
+        p_det = comp[star_ids, per_bins, rad_bins]
         detected_mask = np.random.rand(len(radii)) < p_det
         
         # Create histogram
