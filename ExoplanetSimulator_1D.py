@@ -103,7 +103,7 @@ class ExoplanetSimulator:
         if total_planets == 0:
             return self._empty_histogram(), avg_comp
         
-        star_ids = np.repeat(np.arange(n_stars_total)[c], n_planets_per_star)
+        star_ids = np.repeat(np.arange(self.n_stars_total)[c], n_planets_per_star)
             
         is_se = np.random.rand(total_planets) < w0
         
