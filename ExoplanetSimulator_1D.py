@@ -49,7 +49,7 @@ class ExoplanetSimulator:
         """
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness
+        comp = self.completeness[c]
 
         return c, n_stars, comp
 
@@ -88,10 +88,13 @@ class ExoplanetSimulator:
         array : planet histogram
         """
         (w0,
-         mu_se,
+         # mu_se,
          mu_sn,
-         sigma_se, sigma_sn,
+         # sigma_se,
+         sigma_sn,
          occ_rate) = theta
+        mu_se = 1.5
+        sigma_se = 0.5
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp = self.avg_completeness(context)
@@ -119,7 +122,7 @@ class ExoplanetSimulator:
         radii = 10**radii
 
         # periods = np.random.uniform(1, 500, size=total_planets)
-        per = np.geomspace(1, 500, 50)
+        per = np.geomspace(self.c_pers[0], self.c_pers[-1], 50)
         pdf_X = np.where(per > 7.6, 1., (per/7.6)**1.9)
         cum_X = np.cumsum(pdf_X)
         periods = np.interp(np.random.uniform(cum_X[0],cum_X[-1],total_planets), cum_X, per)
@@ -139,7 +142,7 @@ class ExoplanetSimulator:
         rad_bins = np.clip(rad_bins, 0, comp.shape[2]-1)
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, comp.shape[1]-1)
-        p_det = comp[star_ids, per_bins, rad_bins]
+        p_det = self.completeness[star_ids, per_bins, rad_bins]
         detected_mask = np.random.rand(len(radii)) < p_det
         
         # Create histogram

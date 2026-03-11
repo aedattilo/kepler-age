@@ -1,4 +1,4 @@
-import os
+import oimport os
 import sys
 import pickle
 import datetime
@@ -42,15 +42,18 @@ stellar_fname = sys.argv[1]
 comp_fname = sys.argv[2]
 f_out = sys.argv[3]
 sn = int(sys.argv[4])		   # 0
-h_dim = int(sys.argv[5])       # 16
-o_dim = int(sys.argv[6]) 	   # 32
-cf_depth = int(sys.argv[7])    # 16
-cf_width = int(sys.argv[8])    # 16
-epochs = int(sys.argv[9])      # 200
+se_dim = int(sys.argv[5])      # 64
+pe_dim = int(sys.argv[6]) 	   # 16
+ce_dim = int(sys.argv[7])      # 64
+cf_depth = int(sys.argv[8])    # 16
+o_dim = int(sys.argv[9])       # 16
+epochs = int(sys.argv[10])     # 400
 batch = int(sys.argv[10])      # 4096
 
-f_out = f_out + "_" + str(sn) + str(h_dim) + str(o_dim) \
-			  + "_" + str(cf_depth) + str(cf_width) \
+f_out = f_out + "_" + str(sn) + str(se_dim) + str(pe_dim) \
+			  + "_" + str(ce_dim) \
+			  + "_" + str(cf_depth) \
+			  + "_" + str(o_dim) \
 			  + "_" + str(epochs) + str(batch)
 
 def total_stellar(stellar_fname):
@@ -86,10 +89,10 @@ def prior_fn():
 	
 	theta = np.array([
 		np.random.uniform(0.25, 0.75),    # w0
-		np.random.uniform(1.0, 1.5),      # mu_se
+		# np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
-		np.random.uniform(0.5, 1.),       # sigma_se
-		np.random.uniform(0.5, 1.),       # sigma_sn
+		# np.random.uniform(0.5, 1.5),      # sigma_se
+		np.random.uniform(0.5, 1.5),      # sigma_sn
 		np.random.uniform(0.5, 2.0)       # occ_rate
 	])
 	
@@ -111,16 +114,13 @@ def likelihood_fn(theta, context):
 	if not hasattr(theta, 'shape'):
 		theta = np.array(theta)
 	
-	# Get the stellar population for this sample
-	c = np.array(np.unpackbits(context, count=n_stars_total), dtype=bool)
-	
 	# Run simulator to get planet histogram
-	planet_hist, avg_comp = exoplanet_sim(theta, context)
+	planet_hist, avg_comp = exoplanet_sim(theta, context.flatten())
 	
 	return dict(
 		x_planets=planet_hist.flatten(),
 		x_comp=avg_comp.flatten(),
-		context=context
+		# context=context
 	)
 
 def get_context_bits(sim_dict):
@@ -146,21 +146,22 @@ def occ_dist_weighted_by_sample(
 		theta, context,
 		age_bin_edges, teff_bin_edges, rp_bin_centers):
 
-	total_expected, _ = exoplanet_sim(theta, context)
+	total_expected, _, _ = exoplanet_sim(theta, context)
 	return total_expected
 
 def rad_dist_weighted_by_sample(
 		theta, context,
 		age_bin_edges, teff_bin_edges, rp_bin_centers):
 
-	total_expected, _  = exoplanet_sim(theta, context).sum(axis=(2,1))
+	total_expected, _, _  = exoplanet_sim(theta, context)
 	return total_expected
 
 def plot_posterior_estimates(fig, ax, post_draws, theta):
 	theta_labels = ["w",
-					"mu_se",
+					# "mu_se",
 					"mu_sn",
-					"sig_se", "sig_sn", "eta"]
+					# "sig_se",
+					"sig_sn", "eta"]
 	var = 0
 	for i in range(nrows):
 		for j in range(ncols):
@@ -213,7 +214,7 @@ if __name__ == '__main__':
 
 	completeness, x, y = load_completeness(comp_fname)
 
-	rp_min, rp_max = 0.7, 4.0
+	rp_min, rp_max = 1.8, 4.0
 	rp_n_bins = 16
 	rp_bin_edges = np.geomspace(rp_min, rp_max, rp_n_bins + 1)
 	rp_bin_c = 0.5*(rp_bin_edges[1:]+rp_bin_edges[:-1])
@@ -239,38 +240,34 @@ if __name__ == '__main__':
 	print(sim_draws['x_planets'].shape)  # (10, n_rp, n_age, n_teff) - normalized planet hist
 	print(sim_draws['x_comp'].shape)  # (10, n_age, n_teff) - normalized stellar hist
 	print(sim_draws['context'].shape)  # (10, 1)
+	# print(sim_draws['n_stars'].shape)
 
 ########################################################################
 
 	# Step 4: Define Adapter
 	adapter = (
-		bf.adapters.Adapter()
-		.convert_dtype(from_dtype="float64", to_dtype="float32")
-		.concatenate(["x_planets","x_comp"], into="summary_variables")
-		.rename("theta", "inference_variables")
-		# Optionally condition on n_stars:
-		.rename("context", "inference_conditions")
+	    bf.adapters.Adapter()
+	    .convert_dtype(from_dtype="float64", to_dtype="float32")
+	    .concatenate(["x_planets","x_comp","context"],
+	    				into="summary_variables")
+	    .rename("theta", "inference_variables")
+	    # Optionally condition on n_stars:
+	    # .rename("context", "inference_conditions")
 	)
 
 	planet_shape = len(rp_bin_edges)-1
 	comp_shape = (len(x), len(y))
 
 	sn_args = dict(planet_shape=planet_shape,
-					comp_shape=comp_shape,
-					rad_bins=rp_bin_edges, 
-					dropout_rate=0.1,
-					hidden_dim=h_dim,
-					output_dim=o_dim,)
+            		comp_shape=comp_shape,
+                    n_stars_max=n_stars_total,
+                    star_embed_dim=se_dim,
+                    planet_embed_dim=pe_dim,
+                    context_embed_dim=ce_dim,
+                    output_dim=o_dim)
 	
 	# set summary network
-	if sn == 0:
-		summary_net = SimpleMarginalizedFC_1D(**sn_args)
-	# elif sn == 1:
-	# 	summary_net = SimpleMarginalizedFC_1D2D(**sn_args)
-	# elif sn == 2:
-	# 	summary_net = MarginalizedFC_1D(**sn_args)
-	else:
-		summary_net = SimpleMarginalizedFC_1D(**sn_args)
+	summary_net = SummaryEncoder(**sn_args)
 
 	print("BUILT SUMMARY NETWORK. CONFIG:")
 	print(summary_net.get_config())
@@ -278,7 +275,7 @@ if __name__ == '__main__':
 	inference_net = bf.networks.CouplingFlow(
 		num_params=6,
 		depth=cf_depth,
-		transform='spline',
+		transform='affine',
 		# subnet_kwargs={'widths':[cf_width],
 		# 		}
 	)
@@ -291,17 +288,17 @@ if __name__ == '__main__':
 		adapter=adapter,
 		inference_network=inference_net,
 		summary_network=summary_net,
-		standardize="all",
-		# checkpoint_filepath=f"splineflow/checkpoints/{f_out}.keras"
+		standardize="summary_variables",
+		# checkpoint_filepath=f"conv/checkpoints/{f_out}.keras"
 	)
 
 	print("CREATED WORKFLOW.", flush=True)
 
 	##################################################################
 
-	training_data = workflow.simulate(500_000)
+	training_data = workflow.simulate(50_000)
 
-	with open('training-splineflow.pkl', 'wb') as f:
+	with open('training-conv.pkl', 'wb') as f:
 		pickle.dump(training_data, f)
 		print("SAVED TRAINING DATA")
 
