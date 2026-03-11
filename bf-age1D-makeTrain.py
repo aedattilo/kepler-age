@@ -1,4 +1,4 @@
-import oimport os
+import os
 import sys
 import pickle
 import datetime
@@ -203,10 +203,11 @@ if __name__ == '__main__':
 	print("COMPLETENESS FILE: %s" % comp_fname)
 	print("OUTPUT FILE: %s" % f_out)
 	print("SUMMARY NETWORK CHOICE: %d" % sn)
-	print("SUMMARY NETWORK HIDDEN DIMENSION: %d" % h_dim)
-	print("SUMMARY NETWORK OUTPUT DIMENSION: %d" % o_dim)
+	print("COMPLETENESS EMBEDDING DIMENSION: %d" % se_dim)
+	print("PLANET EMBEDDING DIMENSION: %d" % pe_dim)
+	print("CONTEXT EMBEDDING DIMENSION: %d" % ce_dim)
 	print("COUPLING FLOW DEPTH: %d" % cf_depth)
-	print("COUPLING FLOW width: %d" % cf_width)
+	print("OUTPUT DIMENSION: %d" % o_dim)
 	print("MAX TRAINING EPOCHS: %d" % epochs)
 	print("TRAINING BATCH SIZE: %d" % batch)
 
