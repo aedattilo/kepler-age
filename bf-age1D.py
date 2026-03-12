@@ -156,7 +156,7 @@ def rad_dist_weighted_by_sample(
 	total_expected, _, _  = exoplanet_sim(theta, context)
 	return total_expected
 
-def plot_posterior_estimates(fig, ax, post_draws, theta, i):
+def plot_posterior_estimates(fig, ax, post_draws, samps, theta, i):
 	theta_labels = ["w",
 					"mu_se",
 					"mu_sn",
@@ -165,7 +165,7 @@ def plot_posterior_estimates(fig, ax, post_draws, theta, i):
 	var = 0
 	for j in range(nrows):
 		for k in range(ncols):
-			ax[j,k].hist(posterior_samples[i, :, var], bins=20,
+			ax[j,k].hist(post_draws[i, :, var], bins=20,
 								histtype='step', color=f"C{i}")
 			ax[j,k].axvline(x=test['theta'][i][var],
 								linestyle="-", color=f"C{i}", alpha=0.5)
@@ -412,13 +412,14 @@ if __name__ == '__main__':
 
 	test = simulator.sample(10)
 	posterior_samples = perform_inference(test, workflow, 1000)
+	samps = workflow.estimate(conditions=test, num_samples=1_000)
 
 	nrows = 2
 	ncols = 2
 	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 7), sharey=True)
 	for i in range(10):
 		_, _ = plot_posterior_estimates(fig, ax,
-						posterior_samples[i], get_theta(test)[i], i)
+						posterior_samples, samps, get_theta(test)[i], i)
 	plt.suptitle(f_out)
 	plt.tight_layout()
 	plt.savefig(f"conv/diagnostics/post_dists/{f_out}.png")
