@@ -156,18 +156,22 @@ def rad_dist_weighted_by_sample(
 	total_expected, _, _  = exoplanet_sim(theta, context)
 	return total_expected
 
-def plot_posterior_estimates(fig, ax, post_draws, theta):
+def plot_posterior_estimates(fig, ax, post_draws, theta, i):
 	theta_labels = ["w",
 					# "mu_se",
 					"mu_sn",
 					# "sig_se",
 					"sig_sn", "eta"]
 	var = 0
-	for i in range(nrows):
-		for j in range(ncols):
-			ax[i,j].hist(post_draws[:, var], bins=20, histtype='step')
-			ax[i,j].axvline(x=theta[var], linestyle=":")
-			ax[i,j].set_title(theta_labels[var], fontsize=12)
+	for j in range(nrows):
+		for k in range(ncols):
+			ax[j,k].hist(posterior_samples[i, :, var], bins=20,
+								histtype='step', color=f"C{i}")
+            ax[j,k].axvline(x=test['theta'][i][var],
+            					linestyle="-", color=f"C{i}", alpha=0.5)
+            ax[j,k].axvline(x=samps['theta']['mean'][i][0][var],
+            					linestyle=':', color=f"C{i}")
+            ax[j,k].set_title(theta_labels[var], fontsize=12)
 			var+=1
 
 	return fig, ax
@@ -274,7 +278,7 @@ if __name__ == '__main__':
 	print(summary_net.get_config())
 
 	inference_net = bf.networks.CouplingFlow(
-		num_params=6,
+		num_params=sim_draws['theta'].shape[1],
 		depth=cf_depth,
 		transform='affine',
 		# subnet_kwargs={'widths':[cf_width],
@@ -414,7 +418,7 @@ if __name__ == '__main__':
 	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 7), sharey=True)
 	for i in range(10):
 		_, _ = plot_posterior_estimates(fig, ax,
-						posterior_samples[i], get_theta(test)[i])
+						posterior_samples[i], get_theta(test)[i], i)
 	plt.suptitle(f_out)
 	plt.tight_layout()
 	plt.savefig(f"conv/diagnostics/post_dists/{f_out}.png")
