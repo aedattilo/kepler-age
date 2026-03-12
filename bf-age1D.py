@@ -69,7 +69,7 @@ def load_completeness(comp_fname):
 	hdulist = fits.open(comp_fname)
 	cumulative_array = hdulist[0].data
 	kiclist= np.asarray(hdulist[1].data, dtype=np.int32)
-	probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1))
+	probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1)) *10
 	prihdr = hdulist[0].header
 	min_comp_period = prihdr["MINPER"]
 	max_comp_period = prihdr["MAXPER"]
@@ -89,9 +89,9 @@ def prior_fn():
 	
 	theta = np.array([
 		np.random.uniform(0.25, 0.75),    # w0
-		# np.random.uniform(1.0, 1.5),      # mu_se
+		np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
-		# np.random.uniform(0.5, 1.5),      # sigma_se
+		np.random.uniform(0.5, 1.5),      # sigma_se
 		np.random.uniform(0.5, 1.5),      # sigma_sn
 		np.random.uniform(0.5, 2.0)       # occ_rate
 	])
@@ -158,9 +158,9 @@ def rad_dist_weighted_by_sample(
 
 def plot_posterior_estimates(fig, ax, post_draws, theta, i):
 	theta_labels = ["w",
-					# "mu_se",
+					"mu_se",
 					"mu_sn",
-					# "sig_se",
+					"sig_se",
 					"sig_sn", "eta"]
 	var = 0
 	for j in range(nrows):
@@ -219,7 +219,7 @@ if __name__ == '__main__':
 
 	completeness, x, y = load_completeness(comp_fname)
 
-	rp_min, rp_max = 1.8, 4.0
+	rp_min, rp_max = 0.7, 4.0
 	rp_n_bins = 16
 	rp_bin_edges = np.geomspace(rp_min, rp_max, rp_n_bins + 1)
 	rp_bin_c = 0.5*(rp_bin_edges[1:]+rp_bin_edges[:-1])

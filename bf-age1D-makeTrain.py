@@ -69,7 +69,7 @@ def load_completeness(comp_fname):
 	hdulist = fits.open(comp_fname)
 	cumulative_array = hdulist[0].data
 	kiclist= np.asarray(hdulist[1].data, dtype=np.int32)
-	probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1))
+	probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1)) *10
 	prihdr = hdulist[0].header
 	min_comp_period = prihdr["MINPER"]
 	max_comp_period = prihdr["MAXPER"]
@@ -89,9 +89,9 @@ def prior_fn():
 	
 	theta = np.array([
 		np.random.uniform(0.25, 0.75),    # w0
-		# np.random.uniform(1.0, 1.5),      # mu_se
+		np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
-		# np.random.uniform(0.5, 1.5),      # sigma_se
+		np.random.uniform(0.5, 1.5),      # sigma_se
 		np.random.uniform(0.5, 1.5),      # sigma_sn
 		np.random.uniform(0.5, 2.0)       # occ_rate
 	])
@@ -123,80 +123,6 @@ def likelihood_fn(theta, context):
 		# context=context
 	)
 
-def get_context_bits(sim_dict):
-	# returns array of shape (batch_size, n_stars_total)
-	batch_size = sim_dict['context'].shape[0]
-	return sim_dict['context'].reshape(
-								batch_size,
-								int(np.ceil((N_STARS_TOTAL)/8))
-								)
-
-def get_context(sim_dict):
-	# returns array of shape (batch_size, n_stars_total)
-	batch_size = sim_dict['context'].shape[0]
-	return np.array(
-					np.unpackbits(
-						sim_dict['context'].reshape(
-							batch_size, int(np.ceil((N_STARS_TOTAL)/8))
-						), count=N_STARS_TOTAL, axis=1
-					), dtype=bool
-			)
-
-def occ_dist_weighted_by_sample(
-		theta, context,
-		age_bin_edges, teff_bin_edges, rp_bin_centers):
-
-	total_expected, _, _ = exoplanet_sim(theta, context)
-	return total_expected
-
-def rad_dist_weighted_by_sample(
-		theta, context,
-		age_bin_edges, teff_bin_edges, rp_bin_centers):
-
-	total_expected, _, _  = exoplanet_sim(theta, context)
-	return total_expected
-
-def plot_posterior_estimates(fig, ax, post_draws, theta):
-	theta_labels = ["w",
-					# "mu_se",
-					"mu_sn",
-					# "sig_se",
-					"sig_sn", "eta"]
-	var = 0
-	for i in range(nrows):
-		for j in range(ncols):
-			ax[i,j].hist(post_draws[:, var], bins=20, histtype='step')
-			ax[i,j].axvline(x=theta[var], linestyle=":")
-			ax[i,j].set_title(theta_labels[var], fontsize=12)
-			var+=1
-
-	return fig, ax
-
-def perform_inference(test_sims, workflow, n_samples):
-
-	posterior_samples = np.empty((test_sims['theta'].shape[0],
-									n_samples,
-									test_sims['theta'][0].shape[0]
-								))
-	print(posterior_samples.shape)
-
-	for i in range(test['theta'].shape[0]):
-		observed_planet_hist = np.expand_dims(test_sims['x_planets'][i], axis=0)
-		observed_comp = np.expand_dims(test_sims['x_comp'][i], axis=0)
-		observed_context = np.expand_dims(test_sims['context'][i], axis=0)
-	
-		observed_data = dict(
-			x_planets=observed_planet_hist,
-			x_comp=observed_comp,
-			context=observed_context
-		)
-	
-		posterior_samples[i, :, :] = workflow.sample(
-												conditions=observed_data,
-												num_samples=n_samples)['theta']
-	return posterior_samples
-
-
 if __name__ == '__main__':
 
 	print("STELLAR CATALOG: %s" % stellar_fname)
@@ -215,7 +141,7 @@ if __name__ == '__main__':
 
 	completeness, x, y = load_completeness(comp_fname)
 
-	rp_min, rp_max = 1.8, 4.0
+	rp_min, rp_max = 0.7, 4.0
 	rp_n_bins = 16
 	rp_bin_edges = np.geomspace(rp_min, rp_max, rp_n_bins + 1)
 	rp_bin_c = 0.5*(rp_bin_edges[1:]+rp_bin_edges[:-1])
@@ -247,25 +173,25 @@ if __name__ == '__main__':
 
 	# Step 4: Define Adapter
 	adapter = (
-	    bf.adapters.Adapter()
-	    .convert_dtype(from_dtype="float64", to_dtype="float32")
-	    .concatenate(["x_planets","x_comp","context"],
-	    				into="summary_variables")
-	    .rename("theta", "inference_variables")
-	    # Optionally condition on n_stars:
-	    # .rename("context", "inference_conditions")
+		bf.adapters.Adapter()
+		.convert_dtype(from_dtype="float64", to_dtype="float32")
+		.concatenate(["x_planets","x_comp","context"],
+						into="summary_variables")
+		.rename("theta", "inference_variables")
+		# Optionally condition on n_stars:
+		# .rename("context", "inference_conditions")
 	)
 
 	planet_shape = len(rp_bin_edges)-1
 	comp_shape = (len(x), len(y))
 
 	sn_args = dict(planet_shape=planet_shape,
-            		comp_shape=comp_shape,
-                    n_stars_max=n_stars_total,
-                    star_embed_dim=se_dim,
-                    planet_embed_dim=pe_dim,
-                    context_embed_dim=ce_dim,
-                    output_dim=o_dim)
+					comp_shape=comp_shape,
+					n_stars_max=n_stars_total,
+					star_embed_dim=se_dim,
+					planet_embed_dim=pe_dim,
+					context_embed_dim=ce_dim,
+					output_dim=o_dim)
 	
 	# set summary network
 	summary_net = SummaryEncoder(**sn_args)
