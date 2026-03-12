@@ -48,7 +48,7 @@ ce_dim = int(sys.argv[7])      # 64
 cf_depth = int(sys.argv[8])    # 16
 o_dim = int(sys.argv[9])       # 16
 epochs = int(sys.argv[10])     # 400
-batch = int(sys.argv[10])      # 4096
+batch = int(sys.argv[11])      # 4096
 
 f_out = f_out + "_" + str(sn) + str(se_dim) + str(pe_dim) \
 			  + "_" + str(ce_dim) \
