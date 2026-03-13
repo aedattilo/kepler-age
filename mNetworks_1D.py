@@ -123,7 +123,7 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         comp_summary = self.comp_dense(comp_summary)
 
         # -------- Context mask --------
-        context_mask = summary_variables[:, i_end:]
+        context_mask = summary_variables[:, i_end:-1]
         context_mask = tf.cast(context_mask, tf.float32)
 
         context_embed = tf.expand_dims(context_mask, -1)
