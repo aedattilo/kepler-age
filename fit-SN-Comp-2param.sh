@@ -15,6 +15,6 @@ module load anaconda
 source activate tf
 
 # Run your script
-python bf-SN-noComp-2param.py test_stars.txt \
+python bf-SN-Comp-2param.py test_stars.txt \
         out20260112_FGK_sample_stack.fits.gz \
         out20260312 0 64 16 64 16 16 500 512
