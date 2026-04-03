@@ -33,9 +33,11 @@ from summary_network import SummaryEncoder  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from helper_funcs import get_theta  # noqa: E402
 
-stellar_fname = sys.argv[1]
-comp_fname = sys.argv[2]
-f_pre = sys.argv[3]
+stellar_fname = sys.argv[1]  # "../../completeness/test_stars.txt"
+comp_fname = sys.argv[
+    2
+]  # "../../completeness/comp/out20260112_FGK_sample_stack.fits.gz"
+f_pre = sys.argv[3]  # out0403
 cf_depth = int(sys.argv[4])  # 16
 o_dim = int(sys.argv[5])  # 16
 epochs = int(sys.argv[6])  # 400
@@ -248,7 +250,7 @@ if __name__ == "__main__":
     print(summary_net.get_config())
 
     inference_net = bf.networks.CouplingFlow(
-        num_params=sim_draws["theta"].shape[1],
+        # num_params=sim_draws["theta"].shape[1],
         depth=cf_depth,
         transform="affine",
         # subnet_kwargs={'widths':[cf_width],
