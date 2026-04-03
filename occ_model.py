@@ -43,7 +43,9 @@ o_dim = int(sys.argv[5])  # 16
 epochs = int(sys.argv[6])  # 400
 batch = int(sys.argv[7])  # 4096
 
-f_out = f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(epochs) + str(batch)
+f_out = f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(epochs)
+
+run_dir = os.path.join("runs", f_out)
 
 n_stars_total: int = 0  # set by total_stellar()
 
@@ -61,7 +63,7 @@ def load_completeness(comp_fname):
 
     hdulist = fits.open(comp_fname)
     cumulative_array = hdulist[0].data
-    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1))
+    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1)) * 10
     prihdr = hdulist[0].header
     min_comp_period = prihdr["MINPER"]
     max_comp_period = prihdr["MAXPER"]
@@ -161,28 +163,15 @@ def plot_posterior_estimates(fig, ax, post_draws, theta, samps, i):
 
 def perform_inference(test_sims, workflow, n_samples):
 
-    posterior_samples = np.empty(
-        (test_sims["theta"].shape[0], n_samples, test_sims["theta"][0].shape[0])
-    )
-    for i in range(test_sims["theta"].shape[0]):
-        observed_planet_hist = np.expand_dims(test_sims["x_planets"][i], axis=0)
-        observed_comp = np.expand_dims(test_sims["x_comp"][i], axis=0)
-        observed_comp_std = np.expand_dims(test_sims["x_comp_std"][i], axis=0)
-        observed_context = np.expand_dims(test_sims["context"][i], axis=0)
-        observed_stars = np.expand_dims(test_sims["n_stars"][i], axis=0)
+    n_obs = test_sims["theta"].shape[0]
+    n_params = test_sims["theta"].shape[1]
+    posterior_samples = np.empty((n_obs, n_samples, n_params))
 
-        observed_data = dict(
-            x_planets=observed_planet_hist,
-            x_comp=observed_comp,
-            x_comp_std=observed_comp_std,
-            context=observed_context,
-            n_stars=observed_stars,
-        )
-        print(observed_planet_hist.shape, observed_comp.shape, observed_context.shape)
+    for i in range(n_obs):
+        single_obs = {k: np.expand_dims(v[i], axis=0) for k, v in test_sims.items()}
+        result = workflow.sample(conditions=single_obs, num_samples=n_samples)
+        posterior_samples[i, :, :] = result["theta"]
 
-        posterior_samples[i, :, :] = workflow.sample(
-            conditions=observed_data, num_samples=n_samples
-        )["theta"]
     return posterior_samples
 
 
@@ -190,11 +179,14 @@ if __name__ == "__main__":
 
     print("STELLAR CATALOG: %s" % stellar_fname)
     print("COMPLETENESS FILE: %s" % comp_fname)
-    print("OUTPUT FILE: %s" % f_out)
+    print("RUN DIRECTORY: %s" % run_dir)
     print("COUPLING FLOW DEPTH: %d" % cf_depth)
     print("OUTPUT DIMENSION: %d" % o_dim)
     print("MAX TRAINING EPOCHS: %d" % epochs)
     print("TRAINING BATCH SIZE: %d" % batch)
+
+    os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
+    os.makedirs(os.path.join(run_dir, "tb"), exist_ok=True)
 
     N_STARS_TOTAL = total_stellar(stellar_fname)
 
@@ -265,39 +257,42 @@ if __name__ == "__main__":
         adapter=adapter,
         inference_network=inference_net,
         summary_network=summary_net,
-        standardize="summary_variables",
-        checkpoint_filepath=f"conv/checkpoints/{f_out}.keras",
+        standardize="inference_variables",
+        checkpoint_filepath=os.path.join(run_dir, "checkpoints", "model.keras"),
     )
 
     print("CREATED WORKFLOW.", flush=True)
 
     ########################################################################
 
-    # if data is not already made, let's make it
-    # training_data = workflow.simulate(100_000)
-    # validation_data = workflow.simulate(100_000)
+    if not os.path.exists("training.pkl"):
+        print("SIMULATING TRAINING DATA...", flush=True)
+        training_data = workflow.simulate(100_000)
+        with open("training.pkl", "wb") as fw:
+            pickle.dump(training_data, fw)
+        print("SAVED TRAINING DATA", flush=True)
+    else:
+        with open("training.pkl", "rb") as fr:
+            training_data = pickle.load(fr)
+        print("LOADED TRAINING DATA", flush=True)
 
-    # with open('training.pkl', 'wb') as f:
-    # 	pickle.dump(training_data, f)
-    # 	print("SAVED TRAINING DATA")
-    # with open('validation.pkl', 'wb') as f:
-    # 	pickle.dump(validation_data, f)
-    # 	print("SAVED VALIDATION DATA")
-
-    # otherwise just open the file
-    with open("training.pkl", "rb") as f:
-        training_data = pickle.load(f)
-        print("LOADED IN TRAINING DATA")
-    with open("validation.pkl", "rb") as f:
-        validation_data = pickle.load(f)
-        print("LOADED IN VALIDATION DATA")
+    if not os.path.exists("validation.pkl"):
+        print("SIMULATING VALIDATION DATA...", flush=True)
+        validation_data = workflow.simulate(10_000)
+        with open("validation.pkl", "wb") as fw:
+            pickle.dump(validation_data, fw)
+        print("SAVED VALIDATION DATA", flush=True)
+    else:
+        with open("validation.pkl", "rb") as fr:
+            validation_data = pickle.load(fr)
+        print("LOADED VALIDATION DATA", flush=True)
 
     ########################################################################
 
     print("****** TRAINING ******", flush=True)
 
     log_dir = os.path.join(
-        "conv", "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir, "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     )
 
     tensorboard_callback = keras.callbacks.TensorBoard(
@@ -317,13 +312,13 @@ if __name__ == "__main__":
         validation_data=validation_data,
         validation_steps=100,
         validation_freq=2,
-        callbacks=[tensorboard_callback, callback],
+        # callbacks=[tensorboard_callback, callback],
         verbose=2,
     )
 
     print("****** COMPLETED TRAINING ******", flush=True)
 
-    workflow.approximator.save(f"conv/models/{f_out}.keras")
+    workflow.approximator.save(os.path.join(run_dir, "model.keras"))
     print(workflow.approximator.summary())
 
     print("****** SAVED MODEL ******", flush=True)
@@ -349,7 +344,7 @@ if __name__ == "__main__":
     plt.grid(alpha=0.3)
     plt.title(f_out)
     plt.tight_layout()
-    plt.savefig(f"conv/diagnostics/loss_plots/{f_out}.png")
+    plt.savefig(os.path.join(run_dir, "loss.png"))
 
     ########################################################################
 
@@ -366,6 +361,6 @@ if __name__ == "__main__":
         )
     plt.suptitle(f_out)
     plt.tight_layout()
-    plt.savefig(f"conv/diagnostics/post_dists/{f_out}.png")
+    plt.savefig(os.path.join(run_dir, "post_dists.png"))
 
     ########################################################################

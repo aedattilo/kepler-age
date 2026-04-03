@@ -160,7 +160,10 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         x_comp = tf.reshape(x_comp_flat, (batch_size,) + self.comp_shape + (1,))
 
         # Collapse completeness along one axis (radius projection)
-        comp_r = tf.reduce_sum(x_comp, axis=1)  # (batch, n_radius_bins, 1)
+        n_period_bins = tf.cast(tf.shape(x_comp)[1], tf.float32)
+        comp_r = (
+            tf.reduce_sum(x_comp, axis=1) / n_period_bins
+        )  # (batch, n_radius_bins, 1)
         comp_r = tf.squeeze(comp_r, axis=-1)  # (batch, n_radius_bins)
         comp_r_resampled = self.resample_to_bins(
             comp_r, self.comp_rad_bins, self.planet_rad_bins
@@ -173,7 +176,9 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         x_comp_err = tf.reshape(x_comp_err_flat, (batch_size,) + self.comp_shape + (1,))
 
         # Collapse completeness along one axis (radius projection)
-        comp_r_err = tf.reduce_sum(x_comp_err, axis=1)  # (batch, n_radius_bins, 1)
+        comp_r_err = (
+            tf.reduce_sum(x_comp_err, axis=1) / n_period_bins
+        )  # (batch, n_radius_bins, 1)
         comp_r_err = tf.squeeze(comp_r_err, axis=-1)  # (batch, n_radius_bins)
         comp_r_err_resampled = self.resample_to_bins(
             comp_r_err, self.comp_rad_bins, self.planet_rad_bins
@@ -197,7 +202,7 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         # -------------------------
 
         x_planets = tf.expand_dims(x_planets, -1)
-        idem = x_planets / (comp_expanded + 1e-6)
+        idem = tf.math.log1p(x_planets / (comp_expanded + 1e-6))
         # Anscombe transform: stabilizes Poisson variance to ~1 regardless of count level
         planets_anscombe = 2.0 * tf.math.sqrt(x_planets + 0.375)
         planets = tf.concat(
