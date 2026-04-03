@@ -89,7 +89,7 @@ class ExoplanetSimulator:
         w0 = 0.75
         # mu_se = 1.5
         # sigma_se = 0.5
-        occ_rate = 2.0
+        occ_rate = 25.0
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)
@@ -159,8 +159,8 @@ class ExoplanetSimulator:
         frac_sigma = np.abs(sigma_min + (sigma_max - sigma_min) * (1 - p_det_detected))
 
         # Apply noise in log space
-        noisy_radii = radii[detected_mask] + np.random.normal(
-            0, frac_sigma, size=frac_sigma.size
+        noisy_radii = radii[detected_mask] * np.exp(
+            np.random.normal(0, frac_sigma, size=frac_sigma.size)
         )
         # print(radii[detected_mask] - noisy_radii)
 

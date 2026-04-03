@@ -132,6 +132,13 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             keras.layers.Dense(4, activation="relu"),
         ]
 
+        # -------- Fixed Gaussian smoothing kernel (sigma=1 bin, non-trainable) --------
+
+        _k = np.arange(5, dtype=np.float32) - 2.0
+        _gauss = np.exp(-0.5 * _k**2)
+        _gauss /= _gauss.sum()
+        self.smooth_kernel = tf.constant(_gauss.reshape(5, 1, 1), dtype=tf.float32)
+
         # -------- Final summary --------
 
         self.combined = keras.layers.Concatenate()
@@ -152,7 +159,8 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         # -------------------------
 
         # Planets
-        x_planets = tf.math.abs(summary_variables[:, : self.planet_size])
+        x_planets_raw = tf.math.abs(summary_variables[:, : self.planet_size])
+        x_planets = tf.math.log1p(x_planets_raw)
 
         # Completeness
         i_end = self.planet_size + self.comp_size
@@ -202,12 +210,28 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         # -------------------------
 
         x_planets = tf.expand_dims(x_planets, -1)
-        idem = tf.math.log1p(x_planets / (comp_expanded + 1e-6))
-        # Anscombe transform: stabilizes Poisson variance to ~1 regardless of count level
-        planets_anscombe = 2.0 * tf.math.sqrt(x_planets + 0.375)
+        x_planets_raw = tf.expand_dims(x_planets_raw, -1)
+        # Efficiency-corrected log rate: log1p(counts / completeness)
+        idem = tf.math.log1p(x_planets_raw / (comp_expanded + 1e-6))
+        # Anscombe from raw counts stabilizes Poisson variance to ~1
+        planets_anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
+        # Per-bin Poisson uncertainty: low for high-count bins, ~1 for empty bins
+        planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)
+        # Smooth + residual decomposition in log-radius space
+        planets_smooth = tf.nn.conv1d(
+            x_planets_raw, self.smooth_kernel, stride=1, padding="SAME"
+        )
+        planets_residual = x_planets_raw - planets_smooth
         planets = tf.concat(
-            [planets_anscombe, x_planets], axis=-1
-        )  # (batch, n_bins, 2)
+            [
+                planets_anscombe,
+                x_planets,
+                planets_uncertainty,
+                planets_smooth,
+                planets_residual,
+            ],
+            axis=-1,
+        )  # (batch, n_bins, 5)
 
         for layer in self.planet_conv:
             planets = layer(planets)
@@ -286,6 +310,243 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             }
         )
 
+        return config
+
+    @classmethod
+    def from_config(cls, config):
+        return cls(**config)
+
+
+@keras.saving.register_keras_serializable(package="BayesFlow")
+class SummaryEncoderDense(bf.networks.SummaryNetwork):
+    """
+    Dense-layer version of SummaryEncoder.
+
+    Replaces all Conv1D encoders with fully-connected layers. Better suited
+    to the current 1D radius-only histogram (16 bins) where position is
+    informative and the input is too small to benefit from translation
+    equivariance. Shares identical input processing, normalization, and
+    output structure with SummaryEncoder.
+    """
+
+    def __init__(
+        self,
+        planet_rad_bins,
+        comp_rad_bins,
+        planet_shape,
+        comp_shape,
+        context_shape,
+        output_dim=64,
+        **kwargs
+    ):
+        super().__init__(**kwargs)
+        self.planet_rad_bins = planet_rad_bins
+        self.comp_rad_bins = comp_rad_bins
+
+        self.planet_shape = planet_shape
+        self.comp_shape = tuple(comp_shape)
+        self.context_shape = context_shape
+
+        self.planet_size = int(np.prod(self.planet_shape))
+        self.comp_size = int(np.prod(self.comp_shape))
+
+        self.output_dim = output_dim
+
+        self._build_layers()
+
+    # Inherited unchanged from SummaryEncoder
+    def resample_to_bins(self, comp, comp_bin_edges, target_bin_edges):
+        comp = tf.cast(comp, tf.float32)
+        comp_centers = 0.5 * (comp_bin_edges[:-1] + comp_bin_edges[1:])
+        target_centers = 0.5 * (target_bin_edges[:-1] + target_bin_edges[1:])
+        comp_log = tf.math.log(tf.convert_to_tensor(comp_centers, tf.float32))
+        target_log = tf.math.log(tf.convert_to_tensor(target_centers, tf.float32))
+        n_bins = tf.cast(tf.shape(comp_log)[0], tf.float32)
+        t = (target_log - comp_log[0]) / (comp_log[-1] - comp_log[0])
+        t = t * (n_bins - 1)
+        idx_left = tf.cast(tf.floor(t), tf.int32)
+        idx_right = idx_left + 1
+        idx_left = tf.clip_by_value(idx_left, 0, tf.shape(comp)[1] - 1)
+        idx_right = tf.clip_by_value(idx_right, 0, tf.shape(comp)[1] - 1)
+        w = tf.reshape(t - tf.floor(t), (1, -1))
+        y_left = tf.gather(comp, idx_left, axis=1)
+        y_right = tf.gather(comp, idx_right, axis=1)
+        return (1.0 - w) * y_left + w * y_right
+
+    def _build_layers(self):
+
+        # -------- Planet encoder (Dense): 5 channels × 16 bins = 80 inputs --------
+
+        self.planet_net = [
+            keras.layers.Flatten(),
+            keras.layers.Dense(128, activation="relu"),
+            keras.layers.Dense(64, activation="relu"),
+        ]
+
+        # -------- Idem encoder (Dense): 1 channel × 16 bins = 16 inputs --------
+
+        self.idem_net = [
+            keras.layers.Flatten(),
+            keras.layers.Dense(32, activation="relu"),
+            keras.layers.Dense(16, activation="relu"),
+        ]
+
+        # -------- Completeness encoder (Dense): 2 channels × 16 bins = 32 inputs --------
+
+        self.comp_net = [
+            keras.layers.Flatten(),
+            keras.layers.Dense(32, activation="relu"),
+            keras.layers.Dense(16, activation="relu"),
+        ]
+
+        # -------- Fixed Gaussian smoothing kernel (sigma=1 bin, non-trainable) --------
+
+        _k = np.arange(5, dtype=np.float32) - 2.0
+        _gauss = np.exp(-0.5 * _k**2)
+        _gauss /= _gauss.sum()
+        self.smooth_kernel = tf.constant(_gauss.reshape(5, 1, 1), dtype=tf.float32)
+
+        # -------- Scalar encoders --------
+
+        self.nstar_layers = [
+            keras.layers.Dense(4, activation="relu"),
+        ]
+
+        self.nplanet_layers = [
+            keras.layers.Dense(4, activation="relu"),
+        ]
+
+        # -------- Final summary --------
+
+        self.combined = keras.layers.Concatenate()
+
+        self.final_mlp = [
+            keras.layers.Dense(64, activation="relu"),
+            keras.layers.Dense(64, activation="relu"),
+            keras.layers.Dense(64, activation="relu"),
+            keras.layers.Dense(self.output_dim, activation="tanh"),
+        ]
+
+    def call(self, summary_variables, training=True, **kwargs):
+
+        batch_size = tf.shape(summary_variables)[0]
+
+        # -------------------------
+        # Slice inputs
+        # -------------------------
+
+        x_planets_raw = tf.math.abs(summary_variables[:, : self.planet_size])
+        x_planets = tf.math.log1p(x_planets_raw)
+
+        i_end = self.planet_size + self.comp_size
+        x_comp_flat = summary_variables[:, self.planet_size : i_end]
+        x_comp = tf.reshape(x_comp_flat, (batch_size,) + self.comp_shape + (1,))
+
+        n_period_bins = tf.cast(tf.shape(x_comp)[1], tf.float32)
+        comp_r = tf.reduce_sum(x_comp, axis=1) / n_period_bins
+        comp_r = tf.squeeze(comp_r, axis=-1)
+        comp_r_resampled = self.resample_to_bins(
+            comp_r, self.comp_rad_bins, self.planet_rad_bins
+        )
+        comp_expanded = tf.expand_dims(comp_r_resampled, -1)
+
+        j_end = i_end + self.comp_size
+        x_comp_err_flat = summary_variables[:, i_end:j_end]
+        x_comp_err = tf.reshape(x_comp_err_flat, (batch_size,) + self.comp_shape + (1,))
+
+        comp_r_err = tf.reduce_sum(x_comp_err, axis=1) / n_period_bins
+        comp_r_err = tf.squeeze(comp_r_err, axis=-1)
+        comp_r_err_resampled = self.resample_to_bins(
+            comp_r_err, self.comp_rad_bins, self.planet_rad_bins
+        )
+        comp_err_expanded = tf.expand_dims(comp_r_err_resampled, -1)
+
+        n_stars = summary_variables[:, j_end : j_end + 1] + 1
+        n_stars = tf.cast(n_stars, tf.float32)
+        n_stars = tf.math.log(n_stars + 1.0)
+
+        n_planets = summary_variables[:, j_end + 1 : j_end + 2]
+        n_planets = tf.cast(n_planets, tf.float32)
+        n_planets = tf.math.log(n_planets + 1.0)
+
+        # -------------------------
+        # Planet encoder (Dense)
+        # -------------------------
+
+        x_planets = tf.expand_dims(x_planets, -1)
+        x_planets_raw = tf.expand_dims(x_planets_raw, -1)
+        idem = tf.math.log1p(x_planets_raw / (comp_expanded + 1e-6))
+        planets_anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
+        planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)
+        planets_smooth = tf.nn.conv1d(
+            x_planets_raw, self.smooth_kernel, stride=1, padding="SAME"
+        )
+        planets_residual = x_planets_raw - planets_smooth
+        planets = tf.concat(
+            [
+                planets_anscombe,
+                x_planets,
+                planets_uncertainty,
+                planets_smooth,
+                planets_residual,
+            ],
+            axis=-1,
+        )  # (batch, n_bins, 5)
+
+        for layer in self.planet_net:
+            planets = layer(planets)
+        planet_summary = planets
+
+        for layer in self.idem_net:
+            idem = layer(idem)
+        idem_summary = idem
+
+        # -------------------------
+        # Completeness encoder (Dense)
+        # -------------------------
+
+        comp = tf.concat([comp_expanded, comp_err_expanded], axis=-1)
+
+        for layer in self.comp_net:
+            comp = layer(comp)
+        comp_summary = comp
+
+        # -------------------------
+        # Combine
+        # -------------------------
+
+        for layer in self.nstar_layers:
+            n_stars = layer(n_stars)
+
+        for layer in self.nplanet_layers:
+            n_planets = layer(n_planets)
+
+        combined = self.combined(
+            [planet_summary, comp_summary, idem_summary, n_stars, n_planets]
+        )
+
+        # -------------------------
+        # Final MLP
+        # -------------------------
+
+        x = combined
+        for layer in self.final_mlp:
+            x = layer(x)
+
+        return x
+
+    def get_config(self):
+        config = super().get_config()
+        config.update(
+            {
+                "planet_rad_bins": self.planet_rad_bins,
+                "comp_rad_bins": self.comp_rad_bins,
+                "planet_shape": self.planet_shape,
+                "comp_shape": self.comp_shape,
+                "context_shape": self.context_shape,
+                "output_dim": self.output_dim,
+            }
+        )
         return config
 
     @classmethod
