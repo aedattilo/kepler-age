@@ -2,7 +2,7 @@
 Tests that verify what data goes into the SummaryEncoder.
 
 The BayesFlow adapter concatenates:
-    ["x_planets", "x_comp", "x_comp_std", "n_stars", "context"]
+    ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets", "context"]
 into a single "summary_variables" tensor.
 
 SummaryEncoder.call() then slices it back out as:
@@ -10,7 +10,8 @@ SummaryEncoder.call() then slices it back out as:
     summary_variables[planet_size:i_end]         → x_comp       (i_end = planet_size + comp_size)
     summary_variables[i_end:j_end]               → x_comp_std   (j_end = i_end + comp_size)
     summary_variables[j_end:j_end+1]             → n_stars
-    summary_variables[j_end+1:]                  → context (packed bits, currently unused by network)
+    summary_variables[j_end+1:j_end+2]           → n_planets
+    summary_variables[j_end+2:]                  → context (packed bits, currently unused by network)
 
 These tests verify that the slicing math is correct and that values are physically reasonable.
 """
@@ -27,16 +28,18 @@ def _build_summary_variables(sim, context, theta):
     concatenate outputs in adapter order.
     """
     planet_hist, avg_comp, std_comp, n_stars = sim(theta, context)
+    n_planets = int(planet_hist.sum())
     summary_vars = np.concatenate(
         [
             planet_hist.flatten(),
             avg_comp.flatten(),
             std_comp.flatten(),
             np.array([n_stars], dtype=float),
+            np.array([n_planets], dtype=float),
             context.flatten().astype(float),
         ]
     )
-    return summary_vars, planet_hist, avg_comp, std_comp, n_stars
+    return summary_vars, planet_hist, avg_comp, std_comp, n_stars, n_planets
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +88,11 @@ def test_x_comp_in_unit_interval(sim, context, theta):
     assert np.all(avg_comp <= 1), "Completeness must be <= 1"
 
 
+def test_n_planets_nonnegative(sim, context, theta):
+    planet_hist, _, _, _ = sim(theta, context)
+    assert int(planet_hist.sum()) >= 0
+
+
 # ---------------------------------------------------------------------------
 # Slicing correctness test — the most important test in this file
 # ---------------------------------------------------------------------------
@@ -97,8 +105,8 @@ def test_summary_variables_slicing(sim, context, theta):
 
     This test makes the data flow into the network explicit and testable.
     """
-    summary_vars, planet_hist, avg_comp, std_comp, n_stars = _build_summary_variables(
-        sim, context, theta
+    summary_vars, planet_hist, avg_comp, std_comp, n_stars, n_planets = (
+        _build_summary_variables(sim, context, theta)
     )
 
     planet_size = N_RP_BINS
@@ -132,9 +140,14 @@ def test_summary_variables_slicing(sim, context, theta):
         f"n_stars slice: expected {n_stars}, got {summary_vars[j_end]}"
     )
 
-    # Slice 5: context (remaining bytes)
+    # Slice 5: n_planets
+    assert summary_vars[j_end + 1] == float(n_planets), (
+        f"n_planets slice: expected {n_planets}, got {summary_vars[j_end + 1]}"
+    )
+
+    # Slice 6: context (remaining bytes)
     np.testing.assert_array_equal(
-        summary_vars[j_end + 1 :].astype(np.uint8),
+        summary_vars[j_end + 2 :].astype(np.uint8),
         context.flatten(),
         err_msg="context slice does not match original packed context",
     )
@@ -142,8 +155,8 @@ def test_summary_variables_slicing(sim, context, theta):
 
 def test_total_summary_variable_length(sim, context, theta):
     """Total length of summary_variables matches expected dimensions."""
-    summary_vars, _, _, _, _ = _build_summary_variables(sim, context, theta)
-    expected_len = N_RP_BINS + 2 * (N_PERIOD * N_RADIUS) + 1 + len(context)
+    summary_vars, _, _, _, _, _ = _build_summary_variables(sim, context, theta)
+    expected_len = N_RP_BINS + 2 * (N_PERIOD * N_RADIUS) + 2 + len(context)  # +2 for n_stars, n_planets
     assert len(summary_vars) == expected_len, (
         f"Expected {expected_len} elements, got {len(summary_vars)}"
     )

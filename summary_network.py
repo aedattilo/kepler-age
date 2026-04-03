@@ -128,6 +128,10 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             keras.layers.Dense(4, activation="relu"),
         ]
 
+        self.nplanet_layers = [
+            keras.layers.Dense(4, activation="relu"),
+        ]
+
         # -------- Final summary --------
 
         self.combined = keras.layers.Concatenate()
@@ -178,10 +182,15 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             comp_r_err_resampled, -1
         )  # (batch, n_bins, 1)
 
-        # n_stars (last value)
+        # n_stars
         n_stars = summary_variables[:, j_end : j_end + 1] + 1
         n_stars = tf.cast(n_stars, tf.float32)
         n_stars = tf.math.log(n_stars + 1.0)  # important normalization
+
+        # n_planets (total detected planets — tells network how much to trust histogram shape)
+        n_planets = summary_variables[:, j_end + 1 : j_end + 2]
+        n_planets = tf.cast(n_planets, tf.float32)
+        n_planets = tf.math.log(n_planets + 1.0)
 
         # -------------------------
         # Planet encoder (Conv1D)
@@ -189,9 +198,11 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
 
         x_planets = tf.expand_dims(x_planets, -1)
         idem = x_planets / (comp_expanded + 1e-6)
+        # Anscombe transform: stabilizes Poisson variance to ~1 regardless of count level
+        planets_anscombe = 2.0 * tf.math.sqrt(x_planets + 0.375)
         planets = tf.concat(
-            [x_planets, tf.math.sqrt(x_planets + 1e-6)], axis=-1
-        )  # (batch, n_bins, 1)
+            [planets_anscombe, x_planets], axis=-1
+        )  # (batch, n_bins, 2)
 
         for layer in self.planet_conv:
             planets = layer(planets)
@@ -236,7 +247,15 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         # Combine EVERYTHING (including n_stars)
         # -------------------------
 
-        combined = self.combined([planet_summary, comp_summary, idem_summary, n_stars])
+        for layer in self.nstar_layers:
+            n_stars = layer(n_stars)
+
+        for layer in self.nplanet_layers:
+            n_planets = layer(n_planets)
+
+        combined = self.combined(
+            [planet_summary, comp_summary, idem_summary, n_stars, n_planets]
+        )
 
         # -------------------------
         # Final MLP

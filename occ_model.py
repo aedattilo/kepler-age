@@ -118,6 +118,7 @@ def likelihood_fn(theta, context):
         x_comp=avg_comp.flatten(),
         x_comp_std=std_comp.flatten(),
         n_stars=n_stars,
+        n_planets=int(planet_hist.sum()),
     )
 
 
@@ -229,7 +230,7 @@ if __name__ == "__main__":
         bf.adapters.Adapter()
         .convert_dtype(from_dtype="float64", to_dtype="float32")
         .concatenate(
-            ["x_planets", "x_comp", "x_comp_std", "n_stars", "context"],
+            ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets", "context"],
             into="summary_variables",
         )
         .rename("theta", "inference_variables")

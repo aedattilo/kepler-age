@@ -55,7 +55,7 @@ def synthetic_summary_variables():
     planet_size = N_RP_BINS
     comp_size = N_PERIOD * N_RADIUS
     context_bytes = N_STARS // 8
-    total = planet_size + 2 * comp_size + 1 + context_bytes
+    total = planet_size + 2 * comp_size + 2 + context_bytes  # +2 for n_stars and n_planets
 
     data = rng.uniform(0, 1, size=(batch, total)).astype(np.float32)
     # Ensure the planet histogram slice is non-negative integers
