@@ -1,5 +1,7 @@
+import numpy as np
 import keras
 import tensorflow as tf
+import bayesflow as bf
 
 @keras.saving.register_keras_serializable(package="BayesFlow")
 class SummaryEncoder(bf.networks.SummaryNetwork):

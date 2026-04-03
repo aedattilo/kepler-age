@@ -80,12 +80,12 @@ def prior_fn():
 	# [w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate]
 	
 	theta = np.array([
-		np.random.uniform(0.25, 0.75),    # w0
+		# np.random.uniform(0.25, 0.75),    # w0
 		np.random.uniform(1.0, 1.5),      # mu_se
 		np.random.uniform(2.2, 3.0),      # mu_sn
 		np.random.uniform(0.5, 1.5),      # sigma_se
 		np.random.uniform(0.5, 1.5),      # sigma_sn
-		np.random.uniform(0.5, 2.0)       # occ_rate
+		# np.random.uniform(0.5, 2.0)       # occ_rate
 	])
 	
 	return dict(theta=theta)
@@ -138,38 +138,14 @@ def rad_dist_weighted_by_sample(theta, context, rp_bin_centers):
     total_expected, _, _, _ = exoplanet_sim(theta, context)
     return total_expected
 
-def plot_posterior_estimates(fig, ax, post_draws, theta, i):
-	theta_labels = ["w",
-					"mu_se",
-					"mu_sn",
-					"sig_se",
-					"sig_sn", "eta"]
+def plot_posterior_estimates(fig, ax, post_draws, theta, samps, i):
+	theta_labels = ["mu_se", "mu_sn", "sigma_se", "sigma_sn"]
 	var = 0
 	for j in range(nrows):
 		for k in range(ncols):
-			ax[j,k].hist(posterior_samples[i, :, var], bins=20,
+			ax[j,k].hist(post_draws[:, var], bins=20,
 								histtype='step', color=f"C{i}")
-			ax[j,k].axvline(x=test['theta'][i][var],
-								linestyle="-", color=f"C{i}", alpha=0.5)
-			ax[j,k].axvline(x=samps['theta']['mean'][i][0][var],
-								linestyle=':', color=f"C{i}")
-			ax[j,k].set_title(theta_labels[var], fontsize=12)
-			var+=1
-
-	return fig, ax
-
-def plot_posterior_estimates(fig, ax, post_draws, theta, i):
-	theta_labels = ["w",
-					"mu_se",
-					"mu_sn",
-					"sig_se",
-					"sig_sn", "eta"]
-	var = 0
-	for j in range(nrows):
-		for k in range(ncols):
-			ax[j,k].hist(posterior_samples[i, :, var], bins=20,
-								histtype='step', color=f"C{i}")
-			ax[j,k].axvline(x=test['theta'][i][var],
+			ax[j,k].axvline(x=theta[var],
 								linestyle="-", color=f"C{i}", alpha=0.5)
 			ax[j,k].axvline(x=samps['theta']['mean'][i][0][var],
 								linestyle=':', color=f"C{i}")
@@ -181,7 +157,7 @@ def plot_posterior_estimates(fig, ax, post_draws, theta, i):
 def perform_inference(test_sims, workflow, n_samples):
 
     posterior_samples = np.empty((test_sims['theta'].shape[0], n_samples, test_sims['theta'][0].shape[0]))
-    for i in range(test['theta'].shape[0]):
+    for i in range(test_sims['theta'].shape[0]):
         observed_planet_hist = np.expand_dims(test_sims['x_planets'][i], axis=0)
         observed_comp = np.expand_dims(test_sims['x_comp'][i], axis=0)
         observed_comp_std = np.expand_dims(test_sims['x_comp_std'][i], axis=0)
@@ -205,10 +181,6 @@ if __name__ == '__main__':
 	print("STELLAR CATALOG: %s" % stellar_fname)
 	print("COMPLETENESS FILE: %s" % comp_fname)
 	print("OUTPUT FILE: %s" % f_out)
-	print("SUMMARY NETWORK CHOICE: %d" % sn)
-	print("COMPLETENESS EMBEDDING DIMENSION: %d" % se_dim)
-	print("PLANET EMBEDDING DIMENSION: %d" % pe_dim)
-	print("CONTEXT EMBEDDING DIMENSION: %d" % ce_dim)
 	print("COUPLING FLOW DEPTH: %d" % cf_depth)
 	print("OUTPUT DIMENSION: %d" % o_dim)
 	print("MAX TRAINING EPOCHS: %d" % epochs)
@@ -329,8 +301,8 @@ if __name__ == '__main__':
 
 	history = workflow.fit_offline(
 		data=training_data,
-		initial_epoch=10,
-		epochs=epochs+10,
+		initial_epoch=0,
+		epochs=epochs,
 		batch_size=batch,
 		shuffle=True,
 		validation_data=validation_data,
@@ -353,19 +325,10 @@ if __name__ == '__main__':
 	num_val_steps = len(history.history['val_loss'])
 
 	plt.figure(figsize=(12, 5))
-	plt.plot(np.arange(0, 10), history_0.history['loss'],
-				label=f'Initial Training', linewidth=2)
-	plt.plot(np.arange(10, num_training_steps+10), history.history['loss'],
-				label=f'Training', linewidth=2)
-
-	if len(np.arange(12, num_training_steps+12, 2))==num_val_steps:
-		plt.plot(np.arange(12, num_training_steps+12, 2),
-					history.history['val_loss'],
-					label=f'Validation', linewidth=2)
-	else:
-		plt.plot(np.linspace(12, num_training_steps+12, num=num_val_steps),
-					history.history['val_loss'],
-					label=f'Validation', linewidth=2)
+	plt.plot(history.history['loss'], label=f'Training', linewidth=2)
+	plt.plot(np.linspace(0, num_training_steps, num=num_val_steps),
+				history.history['val_loss'],
+				label=f'Validation', linewidth=2)
 
 	plt.xlabel('Epoch')
 	plt.ylabel('Loss')
@@ -380,13 +343,14 @@ if __name__ == '__main__':
 
 	test = simulator.sample(10)
 	posterior_samples = perform_inference(test, workflow, 1000)
+	samps = workflow.estimate(conditions=test, num_samples=1_000)
 
 	nrows = 2
 	ncols = 2
 	fig, ax = plt.subplots(nrows, ncols, figsize=(12, 7), sharey=True)
 	for i in range(10):
 		_, _ = plot_posterior_estimates(fig, ax,
-						posterior_samples[i], get_theta(test)[i], i)
+						posterior_samples[i], get_theta(test)[i], samps, i)
 	plt.suptitle(f_out)
 	plt.tight_layout()
 	plt.savefig(f"conv/diagnostics/post_dists/{f_out}.png")
