@@ -79,22 +79,53 @@ def load_completeness(comp_fname):
     return probtot_FGK, x, y
 
 
+PRIOR_LOWER = np.array([1.0, 2.2, 0.5, 0.5])  # mu_se, mu_sn, sigma_se, sigma_sn
+PRIOR_UPPER = np.array([1.5, 3.0, 1.5, 1.5])
+
+
 def prior_fn():
-    # Define bounds for 6 parameters
-    # [w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate]
-
-    theta = np.array(
-        [
-            # np.random.uniform(0.25, 0.75),    # w0
-            np.random.uniform(1.0, 1.5),  # mu_se
-            np.random.uniform(2.2, 3.0),  # mu_sn
-            np.random.uniform(0.5, 1.5),  # sigma_se
-            np.random.uniform(0.5, 1.5),  # sigma_sn
-            # np.random.uniform(0.5, 2.0)       # occ_rate
-        ]
-    )
-
+    theta = np.random.uniform(PRIOR_LOWER, PRIOR_UPPER)
     return dict(theta=theta)
+
+
+def simulate_sobol(n_samples, n_repeats=1):
+    """
+    Generate training data with Sobol-sampled theta for better prior coverage.
+
+    n_samples: number of unique theta values (should be a power of 2)
+    n_repeats: independent simulator draws per theta (different context/noise each time)
+    """
+    from scipy.stats import qmc
+
+    sampler = qmc.Sobol(d=len(PRIOR_LOWER), scramble=True)
+    unit_samples = sampler.random(n_samples)
+    thetas = qmc.scale(unit_samples, PRIOR_LOWER, PRIOR_UPPER)
+
+    if n_repeats > 1:
+        thetas = np.repeat(thetas, n_repeats, axis=0)
+
+    n_total = len(thetas)
+    rows = []
+    for i, theta in enumerate(thetas):
+        if i % 10_000 == 0:
+            print(f"  simulating {i}/{n_total}...", flush=True)
+        context = meta_fn()["context"]
+        obs = likelihood_fn(theta, context)
+        rows.append({"theta": theta, "context": context, **obs})
+
+    return {
+        "theta": np.stack([r["theta"] for r in rows]).astype(np.float64),
+        "context": np.stack([r["context"] for r in rows]),
+        "x_planets": np.stack([r["x_planets"] for r in rows]).astype(np.float64),
+        "x_comp": np.stack([r["x_comp"] for r in rows]).astype(np.float64),
+        "x_comp_std": np.stack([r["x_comp_std"] for r in rows]).astype(np.float64),
+        "n_stars": np.array([r["n_stars"] for r in rows], dtype=np.float64).reshape(
+            -1, 1
+        ),
+        "n_planets": np.array([r["n_planets"] for r in rows], dtype=np.float64).reshape(
+            -1, 1
+        ),
+    }
 
 
 def meta_fn():
@@ -277,8 +308,8 @@ if __name__ == "__main__":
     ########################################################################
 
     if not os.path.exists("training.pkl"):
-        print("SIMULATING TRAINING DATA...", flush=True)
-        training_data = workflow.simulate(100_000)
+        print("SIMULATING TRAINING DATA (Sobol)...", flush=True)
+        training_data = simulate_sobol(n_samples=65_536, n_repeats=2)
         with open("training.pkl", "wb") as fw:
             pickle.dump(training_data, fw)
         print("SAVED TRAINING DATA", flush=True)
@@ -288,8 +319,8 @@ if __name__ == "__main__":
         print("LOADED TRAINING DATA", flush=True)
 
     if not os.path.exists("validation.pkl"):
-        print("SIMULATING VALIDATION DATA...", flush=True)
-        validation_data = workflow.simulate(10_000)
+        print("SIMULATING VALIDATION DATA (Sobol)...", flush=True)
+        validation_data = simulate_sobol(n_samples=8_192, n_repeats=1)
         with open("validation.pkl", "wb") as fw:
             pickle.dump(validation_data, fw)
         print("SAVED VALIDATION DATA", flush=True)
@@ -311,7 +342,7 @@ if __name__ == "__main__":
     )
 
     callback = keras.callbacks.EarlyStopping(
-        monitor="val_loss", patience=5, min_delta=0.01
+        monitor="val_loss", patience=25, min_delta=0.001, restore_best_weights=True
     )
 
     history = workflow.fit_offline(
@@ -324,7 +355,7 @@ if __name__ == "__main__":
         validation_data=validation_data,
         validation_steps=100,
         validation_freq=2,
-        # callbacks=[tensorboard_callback, callback],
+        callbacks=[tensorboard_callback, callback],
         verbose=2,
     )
 

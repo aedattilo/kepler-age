@@ -366,8 +366,8 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
 
         self.planet_net = [
             keras.layers.Flatten(),
+            keras.layers.Dense(256, activation="relu"),
             keras.layers.Dense(128, activation="relu"),
-            keras.layers.Dense(64, activation="relu"),
         ]
 
         # -------- Idem encoder (Dense): 1 channel × 16 bins = 16 inputs --------
