@@ -423,7 +423,6 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         # -------------------------
 
         x_planets_raw = tf.math.abs(summary_variables[:, : self.planet_size])
-        x_planets = tf.math.log1p(x_planets_raw)
 
         i_end = self.planet_size + self.comp_size
         x_comp_flat = summary_variables[:, self.planet_size : i_end]
@@ -448,9 +447,10 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         )
         comp_err_expanded = tf.expand_dims(comp_r_err_resampled, -1)
 
-        n_stars = summary_variables[:, j_end : j_end + 1] + 1
-        n_stars = tf.cast(n_stars, tf.float32)
-        n_stars = tf.math.log(n_stars + 1.0)
+        n_stars_raw = tf.cast(
+            summary_variables[:, j_end : j_end + 1] + 1, tf.float32
+        )  # (batch, 1) raw count, used for rate normalization
+        n_stars = tf.math.log(n_stars_raw + 1.0)
 
         n_planets = summary_variables[:, j_end + 1 : j_end + 2]
         n_planets = tf.cast(n_planets, tf.float32)
@@ -460,19 +460,23 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         # Planet encoder (Dense)
         # -------------------------
 
-        x_planets = tf.expand_dims(x_planets, -1)
-        x_planets_raw = tf.expand_dims(x_planets_raw, -1)
-        idem = tf.math.log1p(x_planets_raw / (comp_expanded + 1e-6))
+        x_planets_raw = tf.expand_dims(x_planets_raw, -1)  # (batch, n_bins, 1)
+        # Anscombe and uncertainty stay on raw counts (Poisson noise scaling)
         planets_anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
         planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)
+        # Rate channels normalized by n_stars (n_stars-invariant shape information)
+        n_stars_expanded = tf.reshape(n_stars_raw, (-1, 1, 1))
+        x_rate = x_planets_raw / n_stars_expanded  # detected planets per star per bin
+        # Completeness-corrected occurrence rate per bin (~intrinsic rate the model infers)
+        idem = tf.math.log1p(x_rate / (comp_expanded + 1e-6))
         planets_smooth = tf.nn.conv1d(
-            x_planets_raw, self.smooth_kernel, stride=1, padding="SAME"
+            x_rate, self.smooth_kernel, stride=1, padding="SAME"
         )
-        planets_residual = x_planets_raw - planets_smooth
+        planets_residual = x_rate - planets_smooth
         planets = tf.concat(
             [
                 planets_anscombe,
-                x_planets,
+                tf.math.log1p(x_rate),
                 planets_uncertainty,
                 planets_smooth,
                 planets_residual,

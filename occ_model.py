@@ -309,7 +309,7 @@ if __name__ == "__main__":
 
     if not os.path.exists("training.pkl"):
         print("SIMULATING TRAINING DATA (Sobol)...", flush=True)
-        training_data = simulate_sobol(n_samples=65_536, n_repeats=2)
+        training_data = simulate_sobol(n_samples=262_144, n_repeats=2)
         with open("training.pkl", "wb") as fw:
             pickle.dump(training_data, fw)
         print("SAVED TRAINING DATA", flush=True)
@@ -320,7 +320,7 @@ if __name__ == "__main__":
 
     if not os.path.exists("validation.pkl"):
         print("SIMULATING VALIDATION DATA (Sobol)...", flush=True)
-        validation_data = simulate_sobol(n_samples=8_192, n_repeats=1)
+        validation_data = simulate_sobol(n_samples=16_384, n_repeats=1)
         with open("validation.pkl", "wb") as fw:
             pickle.dump(validation_data, fw)
         print("SAVED VALIDATION DATA", flush=True)
@@ -342,7 +342,7 @@ if __name__ == "__main__":
     )
 
     callback = keras.callbacks.EarlyStopping(
-        monitor="val_loss", patience=25, min_delta=0.001, restore_best_weights=True
+        monitor="val_loss", patience=50, min_delta=0.0001, restore_best_weights=True
     )
 
     history = workflow.fit_offline(
