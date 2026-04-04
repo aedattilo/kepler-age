@@ -13,18 +13,16 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         comp_rad_bins,
         planet_shape,
         comp_shape,
-        context_shape,
         output_dim=64,
         **kwargs
     ):
 
         super().__init__(**kwargs)
-        self.planet_rad_bins = planet_rad_bins
-        self.comp_rad_bins = comp_rad_bins
+        self.planet_rad_bins = np.array(planet_rad_bins)
+        self.comp_rad_bins = np.array(comp_rad_bins)
 
         self.planet_shape = planet_shape
         self.comp_shape = tuple(comp_shape)
-        self.context_shape = context_shape
 
         self.planet_size = int(np.prod(self.planet_shape))
         self.comp_size = int(np.prod(self.comp_shape))
@@ -115,14 +113,6 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
 
         self.comp_pool = keras.layers.Flatten()
         # self.comp_dense = keras.layers.Dense(8,activation="relu")
-
-        # -------- Context encoder (Dense) --------
-
-        self.context_layers = [
-            keras.layers.Dense(128, activation="relu"),
-            keras.layers.Dense(64, activation="relu"),
-            keras.layers.Dense(32, activation="relu"),
-        ]
 
         self.nstar_layers = [
             keras.layers.Dense(4, activation="relu"),
@@ -301,11 +291,10 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
 
         config.update(
             {
-                "planet_rad_bins": self.planet_rad_bins,
-                "comp_rad_bins": self.comp_rad_bins,
+                "planet_rad_bins": self.planet_rad_bins.tolist(),
+                "comp_rad_bins": self.comp_rad_bins.tolist(),
                 "planet_shape": self.planet_shape,
                 "comp_shape": self.comp_shape,
-                "context_shape": self.context_shape,
                 "output_dim": self.output_dim,
             }
         )
@@ -335,17 +324,15 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         comp_rad_bins,
         planet_shape,
         comp_shape,
-        context_shape,
         output_dim=64,
         **kwargs
     ):
         super().__init__(**kwargs)
-        self.planet_rad_bins = planet_rad_bins
-        self.comp_rad_bins = comp_rad_bins
+        self.planet_rad_bins = np.array(planet_rad_bins)
+        self.comp_rad_bins = np.array(comp_rad_bins)
 
         self.planet_shape = planet_shape
         self.comp_shape = tuple(comp_shape)
-        self.context_shape = context_shape
 
         self.planet_size = int(np.prod(self.planet_shape))
         self.comp_size = int(np.prod(self.comp_shape))
@@ -539,11 +526,10 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         config = super().get_config()
         config.update(
             {
-                "planet_rad_bins": self.planet_rad_bins,
-                "comp_rad_bins": self.comp_rad_bins,
+                "planet_rad_bins": self.planet_rad_bins.tolist(),
+                "comp_rad_bins": self.comp_rad_bins.tolist(),
                 "planet_shape": self.planet_shape,
                 "comp_shape": self.comp_shape,
-                "context_shape": self.context_shape,
                 "output_dim": self.output_dim,
             }
         )

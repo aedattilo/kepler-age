@@ -2,7 +2,7 @@
 Tests that verify what data goes into the SummaryEncoder.
 
 The BayesFlow adapter concatenates:
-    ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets", "context"]
+    ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets"]
 into a single "summary_variables" tensor.
 
 SummaryEncoder.call() then slices it back out as:
@@ -11,7 +11,6 @@ SummaryEncoder.call() then slices it back out as:
     summary_variables[i_end:j_end]               → x_comp_std   (j_end = i_end + comp_size)
     summary_variables[j_end:j_end+1]             → n_stars
     summary_variables[j_end+1:j_end+2]           → n_planets
-    summary_variables[j_end+2:]                  → context (packed bits, currently unused by network)
 
 These tests verify that the slicing math is correct and that values are physically reasonable.
 """
@@ -36,7 +35,6 @@ def _build_summary_variables(sim, context, theta):
             std_comp.flatten(),
             np.array([n_stars], dtype=float),
             np.array([n_planets], dtype=float),
-            context.flatten().astype(float),
         ]
     )
     return summary_vars, planet_hist, avg_comp, std_comp, n_stars, n_planets
@@ -145,18 +143,10 @@ def test_summary_variables_slicing(sim, context, theta):
         f"n_planets slice: expected {n_planets}, got {summary_vars[j_end + 1]}"
     )
 
-    # Slice 6: context (remaining bytes)
-    np.testing.assert_array_equal(
-        summary_vars[j_end + 2 :].astype(np.uint8),
-        context.flatten(),
-        err_msg="context slice does not match original packed context",
-    )
-
-
 def test_total_summary_variable_length(sim, context, theta):
     """Total length of summary_variables matches expected dimensions."""
     summary_vars, _, _, _, _, _ = _build_summary_variables(sim, context, theta)
-    expected_len = N_RP_BINS + 2 * (N_PERIOD * N_RADIUS) + 2 + len(context)  # +2 for n_stars, n_planets
+    expected_len = N_RP_BINS + 2 * (N_PERIOD * N_RADIUS) + 2  # +2 for n_stars, n_planets
     assert len(summary_vars) == expected_len, (
         f"Expected {expected_len} elements, got {len(summary_vars)}"
     )

@@ -30,14 +30,12 @@ def encoder():
     rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
     comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
     comp_shape = (N_PERIOD, N_RADIUS)
-    context_shape = N_STARS // 8
 
     return SummaryEncoder(
         planet_rad_bins=rp_bin_edges,
         comp_rad_bins=comp_rad_bins,
         planet_shape=N_RP_BINS,
         comp_shape=comp_shape,
-        context_shape=context_shape,
         output_dim=16,
     )
 
@@ -46,7 +44,7 @@ def encoder():
 def synthetic_summary_variables():
     """
     Build a batch of synthetic summary_variables tensors.
-    Shape: (batch, planet_size + 2*comp_size + 1 + context_bytes)
+    Shape: (batch, planet_size + 2*comp_size + 2)
     """
     import tensorflow as tf
 
@@ -54,8 +52,7 @@ def synthetic_summary_variables():
     batch = 4
     planet_size = N_RP_BINS
     comp_size = N_PERIOD * N_RADIUS
-    context_bytes = N_STARS // 8
-    total = planet_size + 2 * comp_size + 2 + context_bytes  # +2 for n_stars and n_planets
+    total = planet_size + 2 * comp_size + 2  # +2 for n_stars and n_planets
 
     data = rng.uniform(0, 1, size=(batch, total)).astype(np.float32)
     # Ensure the planet histogram slice is non-negative integers

@@ -29,7 +29,7 @@ if "KERAS_BACKEND" not in os.environ:
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoder  # noqa: E402
+from summary_network import SummaryEncoderDense  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from helper_funcs import get_theta  # noqa: E402
 
@@ -42,6 +42,7 @@ cf_depth = int(sys.argv[4])  # 16
 o_dim = int(sys.argv[5])  # 16
 epochs = int(sys.argv[6])  # 400
 batch = int(sys.argv[7])  # 4096
+# initial_epoch = int(sys.argv[8]) if len(sys.argv) > 8 else 0  # resume from epoch N
 
 f_out = f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(epochs)
 
@@ -222,7 +223,7 @@ if __name__ == "__main__":
         bf.adapters.Adapter()
         .convert_dtype(from_dtype="float64", to_dtype="float32")
         .concatenate(
-            ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets", "context"],
+            ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets"],
             into="summary_variables",
         )
         .rename("theta", "inference_variables")
@@ -231,12 +232,11 @@ if __name__ == "__main__":
     planet_shape = len(rp_bin_edges) - 1
     comp_shape = (len(x), len(y))
 
-    summary_net = SummaryEncoder(
+    summary_net = SummaryEncoderDense(
         planet_rad_bins=rp_bin_edges,
         comp_rad_bins=y,
         planet_shape=planet_shape,
         comp_shape=comp_shape,
-        context_shape=n_stars_total // 8,
         output_dim=o_dim,
     )
     print("BUILT SUMMARY NETWORK. CONFIG:")
@@ -262,6 +262,17 @@ if __name__ == "__main__":
     )
 
     print("CREATED WORKFLOW.", flush=True)
+
+    # if initial_epoch > 0:
+    #     resume_run = (
+    #         f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(initial_epoch)
+    #     )
+    #     resume_path = os.path.join("runs", resume_run, "model.keras")
+    #     print(f"RESUMING FROM {resume_path} AT EPOCH {initial_epoch}", flush=True)
+    #     workflow.approximator = keras.saving.load_model(resume_path)
+    #     workflow.optimizer = (
+    #         workflow.approximator.optimizer
+    #     )  # prevent LR schedule reset
 
     ########################################################################
 
@@ -305,8 +316,9 @@ if __name__ == "__main__":
 
     history = workflow.fit_offline(
         data=training_data,
-        initial_epoch=0,
+        # initial_epoch=initial_epoch,
         epochs=epochs,
+        # keep_optimizer=initial_epoch > 0,
         batch_size=batch,
         shuffle=True,
         validation_data=validation_data,
