@@ -113,12 +113,12 @@ class ExoplanetSimulator:
         radii = np.empty(total_planets)
         radii[is_se] = np.random.normal(
             loc=np.log10(mu_se_vals[is_se]),
-            scale=np.log10(1 + (sigma_se / mu_se_vals[is_se]) ** 2),
+            scale=np.sqrt(np.log(1 + (sigma_se / mu_se_vals[is_se]) ** 2)) / np.log(10),
             size=is_se.sum(),
         )
         radii[~is_se] = np.random.normal(
             loc=np.log10(mu_sn_vals[~is_se]),
-            scale=np.log10(1 + (sigma_sn / mu_sn_vals[~is_se]) ** 2),
+            scale=np.sqrt(np.log(1 + (sigma_sn / mu_sn_vals[~is_se]) ** 2)) / np.log(10),
             size=(~is_se).sum(),
         )
         radii = 10**radii
