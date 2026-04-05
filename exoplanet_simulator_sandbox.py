@@ -1,0 +1,174 @@
+import numpy as np
+
+
+class ExoplanetSimulator:
+
+    def __init__(self, n_stars_total, completeness, c_radii, c_pers, rp_bin_edges):
+        """
+        Initialize the simulator with fixed data.
+
+        Parameters
+        ----------
+        n_stars_total: int
+                        Total number of stars
+        completeness : array
+            Period-radius completeness for all stars
+        c_radii : array
+            radius completeness bins
+        c_pers : array
+            period completeness bins
+        rp_bin_edges : array
+            Planet radius bin edges
+        """
+        self.n_stars_total = n_stars_total
+        self.completeness = completeness
+        self.c_radii = c_radii
+        self.c_pers = c_pers
+        self.rp_bin_edges = rp_bin_edges
+
+    def get_pop(self, context):
+        """
+        Get stellar population context vector and completeness
+
+        Parameters
+        ----------
+        context : array, bool
+            Context mask for star selection
+
+        Returns
+        -------
+        c : array, int
+            Indices of stars in sample
+        n_stars : int
+            total number of stars being simulated
+        comp : array
+            3D completeness stack
+        """
+        c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
+        n_stars = int(c.sum())
+        comp = self.completeness[c]
+
+        return c, n_stars, comp
+
+    def avg_completeness(self, context):
+        """
+        Get average completeness map as a function of radius and period
+
+        Parameters
+        ----------
+        context : array, bool
+            Context mask for star selection
+
+        Returns
+        -------
+        array : 2D completeness map
+        """
+        c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
+        n_stars = int(c.sum())
+        comp = self.completeness[c]
+
+        return np.sum(comp, axis=0) / n_stars, np.std(comp, axis=0)
+
+    def __call__(self, theta, context):
+        """
+        Simulate for a single parameter vector.
+
+        Parameters
+        ----------
+        theta : array, shape (12,)
+            Population parameters
+        context : array, bool
+            Context mask for star selection
+
+        Returns
+        -------
+        array : planet histogram
+        """
+        mu_se, mu_sn = theta
+
+        w0 = 0.75
+        occ_rate = 10.0  # SANDBOX: change this value to experiment
+        sigma_se = 0.5   # fixed
+        sigma_sn = 1.0   # fixed
+
+        c, n_stars, comp = self.get_pop(context)
+        avg_comp, std_comp = self.avg_completeness(context)
+
+        # Generate planets per star
+        n_planets_per_star = np.random.poisson(lam=occ_rate, size=n_stars)
+        total_planets = n_planets_per_star.sum()
+
+        if total_planets == 0:
+            return self._empty_histogram(), avg_comp, std_comp, n_stars
+
+        star_ids = np.repeat(np.arange(self.n_stars_total)[c], n_planets_per_star)
+
+        is_se = np.random.rand(total_planets) < w0
+
+        # Draw radii in log space
+        mu_se_vals = np.full(total_planets, mu_se)
+        mu_sn_vals = np.full(total_planets, mu_sn)
+
+        radii = np.empty(total_planets)
+        radii[is_se] = np.random.normal(
+            loc=np.log10(mu_se_vals[is_se]),
+            scale=np.log10(1 + (sigma_se / mu_se_vals[is_se]) ** 2),
+            size=is_se.sum(),
+        )
+        radii[~is_se] = np.random.normal(
+            loc=np.log10(mu_sn_vals[~is_se]),
+            scale=np.log10(1 + (sigma_sn / mu_sn_vals[~is_se]) ** 2),
+            size=(~is_se).sum(),
+        )
+        radii = 10**radii
+
+        # periods = np.random.uniform(1, 500, size=total_planets)
+        per = np.geomspace(self.c_pers[0], self.c_pers[-1], 50)
+        pdf_X = np.where(per > 7.6, 1.0, (per / 7.6) ** 1.9)
+        cum_X = np.cumsum(pdf_X)
+        periods = np.interp(
+            np.random.uniform(cum_X[0], cum_X[-1], total_planets), cum_X, per
+        )
+
+        # Apply radius cuts
+        mask = (radii > 0.5) & (radii < 22)
+        radii = radii[mask]
+        periods = periods[mask]
+
+        star_ids = star_ids[mask]
+
+        if radii.size == 0:
+            return self._empty_histogram(), avg_comp, std_comp, n_stars
+
+        # Apply detection probability
+        rad_bins = np.digitize(radii, self.c_radii)
+        rad_bins = np.clip(rad_bins, 0, self.completeness.shape[2] - 1)
+        per_bins = np.digitize(periods, self.c_pers)
+        per_bins = np.clip(per_bins, 0, self.completeness.shape[1] - 1)
+        p_det = self.completeness[star_ids, per_bins, rad_bins]
+        detected_mask = np.random.rand(len(radii)) < p_det
+
+        # Define min/max fractional uncertainty
+        sigma_min = 0.02  # 2% radius error (high completeness)
+        sigma_max = 0.30  # 30% radius error (low completeness)
+
+        # Only for detected planets
+        p_det_detected = p_det[detected_mask]
+
+        # Map completeness → uncertainty
+        frac_sigma = np.abs(sigma_min + (sigma_max - sigma_min) * (1 - p_det_detected))
+
+        # Apply noise in log space
+        noisy_radii = radii[detected_mask] * np.exp(
+            np.random.normal(0, frac_sigma, size=frac_sigma.size)
+        )
+        # print(radii[detected_mask] - noisy_radii)
+
+        # Create histogram
+        planet_hist, _ = np.histogram(noisy_radii, bins=self.rp_bin_edges)
+
+        return planet_hist, avg_comp, std_comp, n_stars
+
+    def _empty_histogram(self):
+        """Return an empty histogram with correct shape."""
+        return np.zeros(len(self.rp_bin_edges) - 1)

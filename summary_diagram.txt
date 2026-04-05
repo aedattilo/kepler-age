@@ -1,0 +1,62 @@
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│                         SummaryEncoderDense  (input → 32-d embedding)           │
+└─────────────────────────────────────────────────────────────────────────────────┘
+
+ summary_variables  (batch, 16 + 225 + 225 + 1 + 1 = 468)
+        │
+        ├──── x_planets_raw ──(batch,16)──────────────────────────────────────────┐
+        │                                                                          │
+        ├──── x_comp ─────────(batch,15,15) ──avg over periods──► comp_r (16,1)  │
+        │                                     resample to planet bins              │
+        ├──── x_comp_err ─────(batch,15,15) ──avg over periods──► comp_r_err(16,1)│
+        │                                                                          │
+        ├──── n_stars ────────(batch,1)                                            │
+        └──── n_planets ──────(batch,1)                                            │
+                                                                                   │
+ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘
+                                                                        │
+        x_rate = x_planets_raw / n_stars  ◄─────────────────────────────
+        │
+        │   ┌── Anscombe(raw)          ┐
+        │   ├── log1p(x_rate)          │  5 channels
+        │   ├── 1/sqrt(raw+1)          │  × 16 bins
+        │   ├── Gauss_smooth(x_rate)   │  = (batch, 16, 5)
+        │   └── x_rate - smooth        ┘
+        │           │
+        │     ┌─────▼──────────────────────────────┐
+        │     │  PLANET ENCODER                     │
+        │     │  Flatten → Dense(256) → Dense(128)  │
+        │     └─────────────────┬───────────────────┘
+        │                       │ (batch, 128)
+        │                       │
+        │   log1p(x_rate / comp_r)  → (batch, 16, 1)
+        │           │
+        │     ┌─────▼──────────────────────────────┐
+        │     │  IDEM ENCODER                       │
+        │     │  Flatten → Dense(32) → Dense(16)    │
+        │     └─────────────────┬───────────────────┘
+        │                       │ (batch, 16)
+        │                       │
+        │   [comp_r, comp_r_err] → (batch, 16, 2)
+        │           │
+        │     ┌─────▼──────────────────────────────┐
+        │     │  COMPLETENESS ENCODER               │
+        │     │  Flatten → Dense(32) → Dense(16)    │
+        │     └─────────────────┬───────────────────┘
+        │                       │ (batch, 16)
+        │                       │
+        │   log(n_stars+1) ─► Dense(4) ──────────────────► (batch, 4)
+        │   log(n_planets+1) ► Dense(4) ──────────────────► (batch, 4)
+        │
+        └──────────────── Concatenate [128 + 16 + 16 + 4 + 4] ──────────────────►
+                                          (batch, 168)
+                                              │
+                          ┌───────────────────▼────────────────────┐
+                          │  FINAL MLP                              │
+                          │  Dense(64,relu) → Dense(64,relu)        │
+                          │  → Dense(64,relu) → Dense(32,tanh)      │
+                          └───────────────────┬────────────────────┘
+                                              │
+                                        (batch, 32)
+                                    summary embedding
+                                  (input to CouplingFlow)
