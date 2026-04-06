@@ -73,10 +73,10 @@ def load_completeness(comp_fname):
     max_comp_rp = prihdr["MAXRP"]
     n_comp_rp = prihdr["NRP"]
 
-    x = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
-    y = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
+    c_pers = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
+    c_radii = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
 
-    return probtot_FGK, x, y
+    return probtot_FGK, c_pers, c_radii
 
 
 PRIOR_LOWER = np.array([0.3])  # w0: super-Earth fraction
@@ -216,14 +216,16 @@ if __name__ == "__main__":
 
     N_STARS_TOTAL = total_stellar(stellar_fname)
 
-    completeness, x, y = load_completeness(comp_fname)
+    completeness, c_pers, c_radii = load_completeness(comp_fname)
 
     # Two bins split at the radius gap (1.8 R_earth)
     rp_bin_edges = np.array([1.0, 1.8, 4.0])
 
     ########################################################################
 
-    exoplanet_sim = ExoplanetSimulator(n_stars_total, completeness, x, y, rp_bin_edges)
+    exoplanet_sim = ExoplanetSimulator(
+        n_stars_total, completeness, c_radii, c_pers, rp_bin_edges
+    )
 
     simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
     print("CREATED SIMULATOR.", flush=True)
@@ -234,8 +236,8 @@ if __name__ == "__main__":
         sim_draws.keys()
     )  # Should have ['theta', 'context', 'x_planets', 'x_comp', 'x_comp_std', 'n_stars']
     print(sim_draws["theta"].shape)  # (10, 4)
-    print(sim_draws["x_comp"].shape)  # (10, x*y)
-    print(sim_draws["x_comp_std"].shape)  # (10, x*y)
+    print(sim_draws["x_comp"].shape)  # (10, c_pers*c_radii)
+    print(sim_draws["x_comp_std"].shape)  # (10, c_pers*c_radii)
     print(sim_draws["x_planets"].shape)  # (10, n_rp) - planet hist
     print(sim_draws["context"].shape)  # (10, n_total_stars//8)
     print(sim_draws["n_stars"].shape)  # (10, 1)
@@ -253,11 +255,11 @@ if __name__ == "__main__":
     )
 
     planet_shape = len(rp_bin_edges) - 1
-    comp_shape = (len(x), len(y))
+    comp_shape = (len(c_pers), len(c_radii))
 
     summary_net = SummaryEncoderGap(
         planet_rad_bins=rp_bin_edges,
-        comp_rad_bins=y,
+        comp_rad_bins=c_radii,
         planet_shape=planet_shape,
         comp_shape=comp_shape,
         output_dim=o_dim,

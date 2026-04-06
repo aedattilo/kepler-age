@@ -54,13 +54,13 @@ def load_completeness(comp_fname):
     max_comp_rp = prihdr["MAXRP"]
     n_comp_rp = prihdr["NRP"]
 
-    x = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
-    y = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
+    c_pers = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
+    c_radii = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
 
-    return probtot_FGK, x, y
+    return probtot_FGK, c_pers, c_radii
 
 
-probtot_FGK, c_radii, c_pers = load_completeness(comp_fname)
+probtot_FGK, c_pers, c_radii = load_completeness(comp_fname)
 
 rp_bin_edges = np.array([1.0, 1.8, 4.0])
 planet_shape = len(rp_bin_edges) - 1
