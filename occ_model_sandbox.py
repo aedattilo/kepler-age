@@ -182,9 +182,7 @@ def plot_posterior_estimates(fig, ax, post_draws, theta, samps, i):
     for k in range(ncols):
         ax[k].hist(post_draws[:, k], bins=20, histtype="step", color=f"C{i}")
         ax[k].axvline(x=theta[k], linestyle="-", color=f"C{i}", alpha=0.5)
-        ax[k].axvline(
-            x=samps["theta"]["mean"][i][0][k], linestyle=":", color=f"C{i}"
-        )
+        ax[k].axvline(x=samps["theta"]["mean"][i][0][k], linestyle=":", color=f"C{i}")
         ax[k].set_title(theta_labels[k], fontsize=12)
 
     return fig, ax

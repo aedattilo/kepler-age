@@ -424,7 +424,7 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         comp_err_expanded = tf.expand_dims(comp_r_err_resampled, -1)
 
         n_stars_raw = tf.cast(
-            summary_variables[:, j_end : j_end + 1] + 1, tf.float32
+            summary_variables[:, j_end : j_end + 1], tf.float32
         )  # (batch, 1) raw count, used for rate normalization
         n_stars = tf.math.log(n_stars_raw + 1.0)
 
@@ -439,15 +439,18 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         x_planets_raw = tf.expand_dims(x_planets_raw, -1)  # (batch, n_bins, 1)
         n_stars_expanded = tf.reshape(n_stars_raw, (-1, 1, 1))
         x_rate = x_planets_raw / n_stars_expanded  # planets per star per bin
-        planets_anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
-        planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)
+        planets_anscombe = 2.0 * tf.math.sqrt(
+            x_planets_raw + 0.375
+        )  # anscombe transform
+        # planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)  # poisson uncertainty
         idem = tf.math.log1p(
             x_rate / (comp_expanded + 1e-6)
         )  # completeness-corrected log rate
         planets = tf.concat(
-            [planets_anscombe, tf.math.log1p(x_rate), planets_uncertainty, idem],
+            # [planets_anscombe, tf.math.log1p(x_rate), planets_uncertainty, idem],
+            [planets_anscombe, tf.math.log1p(x_rate), idem],
             axis=-1,
-        )  # (batch, n_bins, 4)
+        )  # (batch, n_bins, 3)
 
         for layer in self.planet_net:
             planets = layer(planets)

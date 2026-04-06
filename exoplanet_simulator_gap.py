@@ -3,7 +3,9 @@ import numpy as np
 
 class ExoplanetSimulator:
 
-    def __init__(self, n_stars_total, completeness, c_radii, c_pers, rp_bin_edges):
+    def __init__(
+        self, n_stars_total, completeness, c_radii, c_pers, rp_bin_edges, occ_rate=1.0
+    ):
         """
         Initialize the simulator with fixed data.
 
@@ -19,12 +21,15 @@ class ExoplanetSimulator:
             period completeness bins
         rp_bin_edges : array
             Planet radius bin edges
+        occ_rate : float
+            Mean number of planets per star (Poisson rate)
         """
         self.n_stars_total = n_stars_total
         self.completeness = completeness
         self.c_radii = c_radii
         self.c_pers = c_pers
         self.rp_bin_edges = rp_bin_edges
+        self.occ_rate = occ_rate
 
     def get_pop(self, context):
         """
@@ -90,7 +95,7 @@ class ExoplanetSimulator:
         mu_sn = 2.4  # fixed
         sigma_se = 0.5  # fixed
         sigma_sn = 1.0  # fixed
-        occ_rate = 1.0  # fixed
+        occ_rate = self.occ_rate
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)
