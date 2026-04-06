@@ -88,8 +88,8 @@ class ExoplanetSimulator:
 
         w0 = 0.75
         occ_rate = 1.0  # SANDBOX: change this value to experiment
-        sigma_se = 0.5   # fixed
-        sigma_sn = 1.0   # fixed
+        sigma_se = 0.5  # fixed
+        sigma_sn = 1.0  # fixed
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)
@@ -117,7 +117,8 @@ class ExoplanetSimulator:
         )
         radii[~is_se] = np.random.normal(
             loc=np.log10(mu_sn_vals[~is_se]),
-            scale=np.sqrt(np.log(1 + (sigma_sn / mu_sn_vals[~is_se]) ** 2)) / np.log(10),
+            scale=np.sqrt(np.log(1 + (sigma_sn / mu_sn_vals[~is_se]) ** 2))
+            / np.log(10),
             size=(~is_se).sum(),
         )
         radii = 10**radii

@@ -19,7 +19,9 @@ if "KERAS_BACKEND" not in os.environ:
 
 import bayesflow as bf
 
-from summary_network import SummaryEncoderGap  # noqa: F401 — required for keras deserialization
+from summary_network import (  # noqa: F401 — required for keras deserialization
+    SummaryEncoderGap,
+)
 from exoplanet_simulator_gap import ExoplanetSimulator
 
 # ---------------------------------------------------------------------------
@@ -37,12 +39,13 @@ n_posterior = int(sys.argv[5]) if len(sys.argv) > 5 else 1000
 stars = pd.read_csv(stellar_fname, delimiter=",")
 n_stars_total = len(stars)
 
+
 def load_completeness(comp_fname):
 
     hdulist = fits.open(comp_fname)
     cumulative_array = hdulist[0].data
-    kiclist= np.asarray(hdulist[1].data, dtype=np.int32)
-    probtot_FGK = np.transpose(cumulative_array, axes=(0,2,1)) * 10
+
+    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1)) * 10
     prihdr = hdulist[0].header
     min_comp_period = prihdr["MINPER"]
     max_comp_period = prihdr["MAXPER"]
@@ -55,6 +58,7 @@ def load_completeness(comp_fname):
     y = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
 
     return probtot_FGK, x, y
+
 
 probtot_FGK, c_radii, c_pers = load_completeness(comp_fname)
 
@@ -70,7 +74,9 @@ n_params = len(param_labels)
 # ---------------------------------------------------------------------------
 # Simulator
 # ---------------------------------------------------------------------------
-exoplanet_sim = ExoplanetSimulator(n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges)
+exoplanet_sim = ExoplanetSimulator(
+    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+)
 
 
 def prior_fn():
@@ -100,9 +106,11 @@ def likelihood_fn(theta, context):
 simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
 print(simulator)
 
+
 def get_trained_model(fname):
     approximator = keras.saving.load_model(fname)
     return approximator
+
 
 print("Loading model...", flush=True)
 a = get_trained_model(os.path.join(run_dir, "model.keras"))
@@ -145,7 +153,7 @@ print(post_draws)
 
 for i in range(20):
     f = bf.diagnostics.plots.pairs_posterior(
-        estimates=post_draws, 
+        estimates=post_draws,
         targets=val_sims,
         dataset_id=i,
         # variable_names=par_names,
@@ -158,20 +166,23 @@ for i in range(20):
 # ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------
-fig = bf.diagnostics.recovery(estimates=post_draws, 
-    targets=val_sims, variable_names=param_labels)
+fig = bf.diagnostics.recovery(
+    estimates=post_draws, targets=val_sims, variable_names=param_labels
+)
 fig.savefig(os.path.join(run_dir, "recovery.png"), dpi=150, bbox_inches="tight")
 print("Saved recovery.png")
 plt.close(fig)
 
-fig = bf.diagnostics.calibration_histogram(estimates=post_draws, 
-    targets=val_sims, variable_names=param_labels)
+fig = bf.diagnostics.calibration_histogram(
+    estimates=post_draws, targets=val_sims, variable_names=param_labels
+)
 fig.savefig(os.path.join(run_dir, "sbc_ranks.png"), dpi=150, bbox_inches="tight")
 print("Saved sbc_ranks.png")
 plt.close(fig)
 
-fig = bf.diagnostics.calibration_ecdf(estimates=post_draws, 
-    targets=val_sims, variable_names=param_labels)
+fig = bf.diagnostics.calibration_ecdf(
+    estimates=post_draws, targets=val_sims, variable_names=param_labels
+)
 fig.savefig(os.path.join(run_dir, "sbc_ecdf.png"), dpi=150, bbox_inches="tight")
 print("Saved sbc_ecdf.png")
 plt.close(fig)

@@ -5,7 +5,8 @@ Draws N test simulations from the prior + simulator, infers posteriors with
 the trained model, and plots true w0 vs posterior median with 68% and 95% CI.
 
 Usage:
-    python plot_recovery_gap.py <stellar_fname> <comp_fname> <run_dir> [n_test=100] [n_posterior=1000]
+    python plot_recovery_gap.py <stellar_fname> <comp_fname> <run_dir>
+        [n_test=100] [n_posterior=1000]
 
 Example:
     python plot_recovery_gap.py ../../completeness/test_stars.txt \\
@@ -67,7 +68,9 @@ planet_shape = len(rp_bin_edges) - 1
 comp_shape = (len(c_pers), len(c_radii))
 n_params = 1
 
-exoplanet_sim = ExoplanetSimulator(n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges)
+exoplanet_sim = ExoplanetSimulator(
+    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+)
 
 PRIOR_LOWER = np.array([0.3])
 PRIOR_UPPER = np.array([0.95])
@@ -164,20 +167,32 @@ lim = (PRIOR_LOWER[0], PRIOR_UPPER[0])
 
 # 95% CI error bars (thin)
 ax.errorbar(
-    true_vals, post_median,
+    true_vals,
+    post_median,
     yerr=[post_median - post_lo95, post_hi95 - post_median],
-    fmt="none", ecolor="#E64B35", alpha=0.25, elinewidth=1.0, capsize=0,
+    fmt="none",
+    ecolor="#E64B35",
+    alpha=0.25,
+    elinewidth=1.0,
+    capsize=0,
     label="95% CI",
 )
 # 68% CI error bars (thick)
 ax.errorbar(
-    true_vals, post_median,
+    true_vals,
+    post_median,
     yerr=[post_median - post_lo68, post_hi68 - post_median],
-    fmt="none", ecolor="#E64B35", alpha=0.6, elinewidth=2.5, capsize=0,
+    fmt="none",
+    ecolor="#E64B35",
+    alpha=0.6,
+    elinewidth=2.5,
+    capsize=0,
     label="68% CI",
 )
 # posterior median points
-ax.scatter(true_vals, post_median, color="#E64B35", s=18, zorder=3, label="Posterior median")
+ax.scatter(
+    true_vals, post_median, color="#E64B35", s=18, zorder=3, label="Posterior median"
+)
 # 1:1 line
 ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7, label="Ideal (1:1)")
 

@@ -7,7 +7,8 @@ Draws N test simulations, infers posteriors, and produces:
                       representative test cases
 
 Usage:
-    python plot_recovery_sandbox.py <stellar_fname> <comp_fname> <run_dir> [n_test=50] [n_posterior=1000]
+    python plot_recovery_sandbox.py <stellar_fname> <comp_fname> <run_dir>
+        [n_test=50] [n_posterior=1000]
 
 Example:
     python plot_recovery_sandbox.py ../../completeness/test_stars.txt \\
@@ -74,7 +75,9 @@ param_labels = [r"$\mu_\mathrm{SE}$", r"$\mu_\mathrm{SN}$"]
 PRIOR_LOWER = np.array([1.0, 2.2])
 PRIOR_UPPER = np.array([1.5, 3.0])
 
-exoplanet_sim = ExoplanetSimulator(n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges)
+exoplanet_sim = ExoplanetSimulator(
+    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+)
 
 
 def prior_fn():
@@ -179,15 +182,25 @@ for k, (ax, label) in enumerate(zip(axes, param_labels)):
     lim = (PRIOR_LOWER[k], PRIOR_UPPER[k])
 
     ax.errorbar(
-        tv, med,
+        tv,
+        med,
         yerr=[med - post_lo95[:, k], post_hi95[:, k] - med],
-        fmt="none", ecolor=NPG[k], alpha=0.25, elinewidth=1.0, capsize=0,
+        fmt="none",
+        ecolor=NPG[k],
+        alpha=0.25,
+        elinewidth=1.0,
+        capsize=0,
         label="95% CI",
     )
     ax.errorbar(
-        tv, med,
+        tv,
+        med,
         yerr=[med - post_lo68[:, k], post_hi68[:, k] - med],
-        fmt="none", ecolor=NPG[k], alpha=0.6, elinewidth=2.5, capsize=0,
+        fmt="none",
+        ecolor=NPG[k],
+        alpha=0.6,
+        elinewidth=2.5,
+        capsize=0,
         label="68% CI",
     )
     ax.scatter(tv, med, color=NPG[k], s=18, zorder=3, label="Posterior median")

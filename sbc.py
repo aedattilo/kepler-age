@@ -24,7 +24,6 @@ Output:
 
 import sys
 import os
-import pickle
 
 import numpy as np
 import matplotlib as mpl
@@ -92,7 +91,9 @@ comp_shape = (len(c_pers), len(c_radii))
 # ---------------------------------------------------------------------------
 # Rebuild simulator and BayesFlow components (identical to occ_model.py)
 # ---------------------------------------------------------------------------
-exoplanet_sim = ExoplanetSimulator(n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges)
+exoplanet_sim = ExoplanetSimulator(
+    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+)
 
 PRIOR_LOWER = np.array([1.0, 2.2, 0.5, 0.5])
 PRIOR_UPPER = np.array([1.5, 3.0, 1.5, 1.5])
@@ -160,8 +161,12 @@ print("Done.", flush=True)
 # ---------------------------------------------------------------------------
 # Run SBC
 # ---------------------------------------------------------------------------
-param_labels = [r"$\mu_\mathrm{SE}$", r"$\mu_\mathrm{SN}$",
-                r"$\sigma_\mathrm{SE}$", r"$\sigma_\mathrm{SN}$"]
+param_labels = [
+    r"$\mu_\mathrm{SE}$",
+    r"$\mu_\mathrm{SN}$",
+    r"$\sigma_\mathrm{SE}$",
+    r"$\sigma_\mathrm{SN}$",
+]
 n_params = len(param_labels)
 
 ranks = np.empty((n_sbc, n_params))
@@ -198,13 +203,24 @@ expected = n_sbc / n_bins  # expected count per bin if uniform
 
 fig, axes = plt.subplots(1, n_params, figsize=(14, 4), sharey=False)
 for i, (ax, label) in enumerate(zip(axes, param_labels)):
-    ax.hist(ranks[:, i], bins=n_bins, range=(0, n_posterior),
-            color=NPG[i], alpha=0.85, edgecolor="none")
-    ax.axhline(expected, color="#333333", lw=1.2, ls="--", alpha=0.7,
-               label="Uniform expected")
+    ax.hist(
+        ranks[:, i],
+        bins=n_bins,
+        range=(0, n_posterior),
+        color=NPG[i],
+        alpha=0.85,
+        edgecolor="none",
+    )
+    ax.axhline(
+        expected, color="#333333", lw=1.2, ls="--", alpha=0.7, label="Uniform expected"
+    )
     # 99% confidence envelope for uniform distribution (binomial)
-    lo = np.percentile(np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 0.5, axis=0)
-    hi = np.percentile(np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 99.5, axis=0)
+    lo = np.percentile(
+        np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 0.5, axis=0
+    )
+    hi = np.percentile(
+        np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 99.5, axis=0
+    )
     ax.axhspan(lo[0], hi[0], color="#cccccc", alpha=0.4, label="99% CI")
     ax.set_xlabel(f"Rank of true {label}\namong {n_posterior} posterior samples")
     ax.set_title(label)
@@ -213,8 +229,7 @@ for i, (ax, label) in enumerate(zip(axes, param_labels)):
         ax.legend(frameon=False, fontsize=9)
 
 fig.suptitle(
-    f"SBC Rank Histograms — {n_sbc} test simulations\n{run_dir}",
-    fontsize=11, y=1.02
+    f"SBC Rank Histograms — {n_sbc} test simulations\n{run_dir}", fontsize=11, y=1.02
 )
 fig.tight_layout()
 out1 = os.path.join(run_dir, "sbc_ranks.png")
@@ -232,8 +247,15 @@ for i, (ax, label) in enumerate(zip(axes2, param_labels)):
     r_norm = np.sort(ranks[:, i] / n_posterior)
     ecdf_y = np.arange(1, n_sbc + 1) / n_sbc
     ax.plot(r_norm, ecdf_y, color=NPG[i], lw=1.8, label="Observed ECDF")
-    ax.plot(x_uniform, x_uniform, color="#333333", lw=1.2, ls="--", alpha=0.7,
-            label="Ideal (uniform)")
+    ax.plot(
+        x_uniform,
+        x_uniform,
+        color="#333333",
+        lw=1.2,
+        ls="--",
+        alpha=0.7,
+        label="Ideal (uniform)",
+    )
     ax.set_xlabel(f"Normalized rank\n{label}")
     ax.set_title(label)
     if i == 0:
@@ -241,8 +263,7 @@ for i, (ax, label) in enumerate(zip(axes2, param_labels)):
         ax.legend(frameon=False, fontsize=9)
 
 fig2.suptitle(
-    f"SBC Rank ECDFs — {n_sbc} test simulations\n{run_dir}",
-    fontsize=11, y=1.02
+    f"SBC Rank ECDFs — {n_sbc} test simulations\n{run_dir}", fontsize=11, y=1.02
 )
 fig2.tight_layout()
 out2 = os.path.join(run_dir, "sbc_ecdf.png")

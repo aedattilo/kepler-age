@@ -1,109 +1,241 @@
 """
-Integration tests for SummaryEncoder (requires Keras/TensorFlow).
+Integration tests for SummaryEncoder, SummaryEncoderDense, and SummaryEncoderGap.
 
-These tests are marked @pytest.mark.slow and are excluded from `make test`.
-Run them with `make test-slow` or `pytest -m slow`.
+All tests are marked @pytest.mark.slow (require Keras/TensorFlow).
+Run with `make test-slow` or `pytest -m slow`.
 """
 
 import os
+import sys
 
 import numpy as np
 import pytest
 
-# Set backend before any keras/bayesflow import
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from constants import N_PERIOD, N_RADIUS, N_RP_BINS, N_STARS
 
 pytestmark = pytest.mark.slow
 
-
-@pytest.fixture(scope="module")
-def encoder():
-    """Build a SummaryEncoder with the same config used in occ_model.py."""
-    import sys
-
-    sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-    from summary_network import SummaryEncoder
-
-    rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
-    comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
-    comp_shape = (N_PERIOD, N_RADIUS)
-
-    return SummaryEncoder(
-        planet_rad_bins=rp_bin_edges,
-        comp_rad_bins=comp_rad_bins,
-        planet_shape=N_RP_BINS,
-        comp_shape=comp_shape,
-        output_dim=16,
-    )
+N_RP_BINS_GAP = 2
+COMP_SHAPE = (N_PERIOD, N_RADIUS)
+COMP_SIZE = N_PERIOD * N_RADIUS
 
 
-@pytest.fixture(scope="module")
-def synthetic_summary_variables():
-    """
-    Build a batch of synthetic summary_variables tensors.
-    Shape: (batch, planet_size + 2*comp_size + 2)
-    """
+def _make_summary_vars(batch, planet_size):
+    """Synthetic summary_variables of shape (batch, planet_size + 2*comp_size + 2)."""
     import tensorflow as tf
 
     rng = np.random.default_rng(99)
-    batch = 4
-    planet_size = N_RP_BINS
-    comp_size = N_PERIOD * N_RADIUS
-    total = planet_size + 2 * comp_size + 2  # +2 for n_stars and n_planets
-
+    total = planet_size + 2 * COMP_SIZE + 2
     data = rng.uniform(0, 1, size=(batch, total)).astype(np.float32)
-    # Ensure the planet histogram slice is non-negative integers
     data[:, :planet_size] = np.abs(np.round(data[:, :planet_size] * 10))
     return tf.constant(data)
 
 
 # ---------------------------------------------------------------------------
-# Forward pass tests
+# SummaryEncoder (Conv1D, legacy)
 # ---------------------------------------------------------------------------
 
 
-def test_output_shape(encoder, synthetic_summary_variables):
-    output = encoder(synthetic_summary_variables, training=False)
-    batch = synthetic_summary_variables.shape[0]
-    assert output.shape == (batch, 16), f"Expected ({batch}, 16), got {output.shape}"
+@pytest.fixture(scope="module")
+def encoder_conv():
+    from summary_network import SummaryEncoder
+
+    rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
+    comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
+    return SummaryEncoder(
+        planet_rad_bins=rp_bin_edges,
+        comp_rad_bins=comp_rad_bins,
+        planet_shape=N_RP_BINS,
+        comp_shape=COMP_SHAPE,
+        output_dim=16,
+    )
 
 
-def test_output_finite(encoder, synthetic_summary_variables):
+def test_conv_output_shape(encoder_conv):
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS)
+    out = encoder_conv(sv, training=False)
+    assert out.shape == (4, 16)
+
+
+def test_conv_output_finite(encoder_conv):
     import tensorflow as tf
 
-    output = encoder(synthetic_summary_variables, training=False)
-    assert tf.reduce_all(tf.math.is_finite(output)).numpy(), "Output contains NaN or Inf"
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS)
+    out = encoder_conv(sv, training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
 
 
-# ---------------------------------------------------------------------------
-# resample_to_bins tests
-# ---------------------------------------------------------------------------
-
-
-def test_resample_to_bins_shape(encoder):
+def test_conv_resample_shape(encoder_conv):
     import tensorflow as tf
 
     rng = np.random.default_rng(1)
-    batch = 3
-    comp = tf.constant(rng.uniform(0, 1, size=(batch, N_RADIUS)).astype(np.float32))
-    comp_bins = np.geomspace(0.5, 32, N_RADIUS)
-    target_bins = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
+    comp = tf.constant(rng.uniform(0, 1, size=(3, N_RADIUS)).astype(np.float32))
+    result = encoder_conv.resample_to_bins(
+        comp,
+        np.geomspace(0.5, 32, N_RADIUS),
+        np.geomspace(1.0, 4.0, N_RP_BINS + 1),
+    )
+    assert result.shape == (3, N_RP_BINS)
 
-    result = encoder.resample_to_bins(comp, comp_bins, target_bins)
-    assert result.shape == (batch, N_RP_BINS), f"Expected ({batch}, {N_RP_BINS}), got {result.shape}"
 
-
-def test_resample_to_bins_nonnegative(encoder):
+def test_conv_resample_nonnegative(encoder_conv):
     import tensorflow as tf
 
     rng = np.random.default_rng(2)
-    batch = 3
-    comp = tf.constant(rng.uniform(0, 1, size=(batch, N_RADIUS)).astype(np.float32))
-    comp_bins = np.geomspace(0.5, 32, N_RADIUS)
-    target_bins = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
+    comp = tf.constant(rng.uniform(0, 1, size=(3, N_RADIUS)).astype(np.float32))
+    result = encoder_conv.resample_to_bins(
+        comp,
+        np.geomspace(0.5, 32, N_RADIUS),
+        np.geomspace(1.0, 4.0, N_RP_BINS + 1),
+    )
+    assert tf.reduce_all(result >= 0).numpy()
 
-    result = encoder.resample_to_bins(comp, comp_bins, target_bins)
-    assert tf.reduce_all(result >= 0).numpy(), "Resampled completeness has negative values"
+
+# ---------------------------------------------------------------------------
+# SummaryEncoderDense (sandbox model)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def encoder_dense():
+    from summary_network import SummaryEncoderDense
+
+    rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
+    comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
+    return SummaryEncoderDense(
+        planet_rad_bins=rp_bin_edges,
+        comp_rad_bins=comp_rad_bins,
+        planet_shape=N_RP_BINS,
+        comp_shape=COMP_SHAPE,
+        output_dim=32,
+    )
+
+
+def test_dense_output_shape(encoder_dense):
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS)
+    out = encoder_dense(sv, training=False)
+    assert out.shape == (4, 32)
+
+
+def test_dense_output_finite(encoder_dense):
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS)
+    out = encoder_dense(sv, training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
+
+
+def test_dense_output_in_tanh_range(encoder_dense):
+    """Final activation is tanh so all outputs should be in (-1, 1)."""
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=8, planet_size=N_RP_BINS)
+    out = encoder_dense(sv, training=False)
+    assert tf.reduce_all(out > -1).numpy()
+    assert tf.reduce_all(out < 1).numpy()
+
+
+def test_dense_zero_planets_finite(encoder_dense):
+    """All-zero planet histogram (no detections) should not produce NaN."""
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=2, planet_size=N_RP_BINS).numpy()
+    sv[:, :N_RP_BINS] = 0.0  # zero out planet counts
+    out = encoder_dense(tf.constant(sv), training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
+
+
+def test_dense_resample_shape(encoder_dense):
+    import tensorflow as tf
+
+    rng = np.random.default_rng(1)
+    comp = tf.constant(rng.uniform(0, 1, size=(3, N_RADIUS)).astype(np.float32))
+    result = encoder_dense.resample_to_bins(
+        comp,
+        np.geomspace(0.5, 32, N_RADIUS),
+        np.geomspace(1.0, 4.0, N_RP_BINS + 1),
+    )
+    assert result.shape == (3, N_RP_BINS)
+
+
+# ---------------------------------------------------------------------------
+# SummaryEncoderGap (gap model — 2-bin histogram)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def encoder_gap():
+    from summary_network import SummaryEncoderGap
+
+    rp_bin_edges = np.array([1.0, 1.8, 4.0])
+    comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
+    return SummaryEncoderGap(
+        planet_rad_bins=rp_bin_edges,
+        comp_rad_bins=comp_rad_bins,
+        planet_shape=N_RP_BINS_GAP,
+        comp_shape=COMP_SHAPE,
+        output_dim=16,
+    )
+
+
+def test_gap_output_shape(encoder_gap):
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS_GAP)
+    out = encoder_gap(sv, training=False)
+    assert out.shape == (4, 16)
+
+
+def test_gap_output_finite(encoder_gap):
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=4, planet_size=N_RP_BINS_GAP)
+    out = encoder_gap(sv, training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
+
+
+def test_gap_output_in_tanh_range(encoder_gap):
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=8, planet_size=N_RP_BINS_GAP)
+    out = encoder_gap(sv, training=False)
+    assert tf.reduce_all(out > -1).numpy()
+    assert tf.reduce_all(out < 1).numpy()
+
+
+def test_gap_zero_planets_finite(encoder_gap):
+    """Zero detections in both bins should not produce NaN (tests idem division guard)."""
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=2, planet_size=N_RP_BINS_GAP).numpy()
+    sv[:, :N_RP_BINS_GAP] = 0.0
+    out = encoder_gap(tf.constant(sv), training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
+
+
+def test_gap_near_zero_completeness_finite(encoder_gap):
+    """Near-zero completeness in the gap bins should not produce NaN."""
+    import tensorflow as tf
+
+    sv = _make_summary_vars(batch=2, planet_size=N_RP_BINS_GAP).numpy()
+    # Zero out completeness entries
+    planet_size = N_RP_BINS_GAP
+    sv[:, planet_size : planet_size + COMP_SIZE] = 1e-9
+    out = encoder_gap(tf.constant(sv), training=False)
+    assert tf.reduce_all(tf.math.is_finite(out)).numpy()
+
+
+def test_gap_resample_shape(encoder_gap):
+    import tensorflow as tf
+
+    rng = np.random.default_rng(1)
+    comp = tf.constant(rng.uniform(0, 1, size=(3, N_RADIUS)).astype(np.float32))
+    result = encoder_gap.resample_to_bins(
+        comp,
+        np.geomspace(0.5, 32, N_RADIUS),
+        np.array([1.0, 1.8, 4.0]),
+    )
+    assert result.shape == (3, N_RP_BINS_GAP)
