@@ -14,7 +14,7 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         planet_shape,
         comp_shape,
         output_dim=64,
-        **kwargs
+        **kwargs,
     ):
 
         super().__init__(**kwargs)
@@ -325,7 +325,7 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         planet_shape,
         comp_shape,
         output_dim=64,
-        **kwargs
+        **kwargs,
     ):
         super().__init__(**kwargs)
         self.planet_rad_bins = np.array(planet_rad_bins)
@@ -362,20 +362,13 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
 
     def _build_layers(self):
 
-        # -------- Planet encoder (Dense): 5 channels × 16 bins = 80 inputs --------
+        # -------- Planet encoder (Dense): 4 channels × 16 bins = 64 inputs --------
+        # channels: anscombe, log_rate, uncertainty, idem (comp-corrected log rate)
 
         self.planet_net = [
             keras.layers.Flatten(),
-            keras.layers.Dense(256, activation="relu"),
             keras.layers.Dense(128, activation="relu"),
-        ]
-
-        # -------- Idem encoder (Dense): 1 channel × 16 bins = 16 inputs --------
-
-        self.idem_net = [
-            keras.layers.Flatten(),
-            keras.layers.Dense(32, activation="relu"),
-            keras.layers.Dense(16, activation="relu"),
+            keras.layers.Dense(64, activation="relu"),
         ]
 
         # -------- Completeness encoder (Dense): 2 channels × 16 bins = 32 inputs --------
@@ -386,29 +379,12 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
             keras.layers.Dense(16, activation="relu"),
         ]
 
-        # -------- Fixed Gaussian smoothing kernel (sigma=1 bin, non-trainable) --------
-
-        _k = np.arange(5, dtype=np.float32) - 2.0
-        _gauss = np.exp(-0.5 * _k**2)
-        _gauss /= _gauss.sum()
-        self.smooth_kernel = tf.constant(_gauss.reshape(5, 1, 1), dtype=tf.float32)
-
-        # -------- Scalar encoders --------
-
-        self.nstar_layers = [
-            keras.layers.Dense(4, activation="relu"),
-        ]
-
-        self.nplanet_layers = [
-            keras.layers.Dense(4, activation="relu"),
-        ]
-
         # -------- Final summary --------
 
         self.combined = keras.layers.Concatenate()
+        self.layer_norm = keras.layers.LayerNormalization()
 
         self.final_mlp = [
-            keras.layers.Dense(64, activation="relu"),
             keras.layers.Dense(64, activation="relu"),
             keras.layers.Dense(64, activation="relu"),
             keras.layers.Dense(self.output_dim, activation="tanh"),
@@ -461,36 +437,21 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         # -------------------------
 
         x_planets_raw = tf.expand_dims(x_planets_raw, -1)  # (batch, n_bins, 1)
-        # Anscombe and uncertainty stay on raw counts (Poisson noise scaling)
+        n_stars_expanded = tf.reshape(n_stars_raw, (-1, 1, 1))
+        x_rate = x_planets_raw / n_stars_expanded  # planets per star per bin
         planets_anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
         planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)
-        # Rate channels normalized by n_stars (n_stars-invariant shape information)
-        n_stars_expanded = tf.reshape(n_stars_raw, (-1, 1, 1))
-        x_rate = x_planets_raw / n_stars_expanded  # detected planets per star per bin
-        # Completeness-corrected occurrence rate per bin (~intrinsic rate the model infers)
-        idem = tf.math.log1p(x_rate / (comp_expanded + 1e-6))
-        planets_smooth = tf.nn.conv1d(
-            x_rate, self.smooth_kernel, stride=1, padding="SAME"
-        )
-        planets_residual = x_rate - planets_smooth
+        idem = tf.math.log1p(
+            x_rate / (comp_expanded + 1e-6)
+        )  # completeness-corrected log rate
         planets = tf.concat(
-            [
-                planets_anscombe,
-                tf.math.log1p(x_rate),
-                planets_uncertainty,
-                planets_smooth,
-                planets_residual,
-            ],
+            [planets_anscombe, tf.math.log1p(x_rate), planets_uncertainty, idem],
             axis=-1,
-        )  # (batch, n_bins, 5)
+        )  # (batch, n_bins, 4)
 
         for layer in self.planet_net:
             planets = layer(planets)
         planet_summary = planets
-
-        for layer in self.idem_net:
-            idem = layer(idem)
-        idem_summary = idem
 
         # -------------------------
         # Completeness encoder (Dense)
@@ -506,22 +467,142 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         # Combine
         # -------------------------
 
-        for layer in self.nstar_layers:
-            n_stars = layer(n_stars)
-
-        for layer in self.nplanet_layers:
-            n_planets = layer(n_planets)
-
-        combined = self.combined(
-            [planet_summary, comp_summary, idem_summary, n_stars, n_planets]
-        )
+        combined = self.combined([planet_summary, comp_summary, n_stars, n_planets])
 
         # -------------------------
         # Final MLP
         # -------------------------
 
-        x = combined
+        x = self.layer_norm(combined)
         for layer in self.final_mlp:
+            x = layer(x)
+
+        return x
+
+    def get_config(self):
+        config = super().get_config()
+        config.update(
+            {
+                "planet_rad_bins": self.planet_rad_bins.tolist(),
+                "comp_rad_bins": self.comp_rad_bins.tolist(),
+                "planet_shape": self.planet_shape,
+                "comp_shape": self.comp_shape,
+                "output_dim": self.output_dim,
+            }
+        )
+        return config
+
+    @classmethod
+    def from_config(cls, config):
+        return cls(**config)
+
+
+@keras.saving.register_keras_serializable(package="BayesFlow")
+class SummaryEncoderGap(bf.networks.SummaryNetwork):
+    """
+    Lightweight summary network for the 1-parameter gap model (w0).
+
+    For a 2-bin histogram the sufficient statistic for w0 is the
+    efficiency-corrected bin ratio. This network encodes a small set of
+    hand-crafted sufficient statistics directly rather than running them
+    through separate stream encoders, avoiding the overparameterization of
+    SummaryEncoderDense on a 2-bin input.
+
+    Features fed to the MLP (8 scalars):
+        idem[0,1]      -- log1p(counts/n* / comp) per bin  (completeness-corrected log rate)
+        anscombe[0,1]  -- 2*sqrt(raw + 0.375)      per bin  (variance-stabilized counts)
+        comp_r[0,1]    -- period-averaged completeness per bin  (data quality)
+        n_stars         -- log(n* + 1)
+        n_planets       -- log(n_planets + 1)
+    """
+
+    def __init__(
+        self,
+        planet_rad_bins,
+        comp_rad_bins,
+        planet_shape,
+        comp_shape,
+        output_dim=16,
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.planet_rad_bins = np.array(planet_rad_bins)
+        self.comp_rad_bins = np.array(comp_rad_bins)
+        self.planet_shape = planet_shape
+        self.comp_shape = tuple(comp_shape)
+        self.planet_size = int(np.prod(self.planet_shape))
+        self.comp_size = int(np.prod(self.comp_shape))
+        self.output_dim = output_dim
+        self._build_layers()
+
+    def resample_to_bins(self, comp, comp_bin_edges, target_bin_edges):
+        comp = tf.cast(comp, tf.float32)
+        comp_centers = 0.5 * (comp_bin_edges[:-1] + comp_bin_edges[1:])
+        target_centers = 0.5 * (target_bin_edges[:-1] + target_bin_edges[1:])
+        comp_log = tf.math.log(tf.convert_to_tensor(comp_centers, tf.float32))
+        target_log = tf.math.log(tf.convert_to_tensor(target_centers, tf.float32))
+        n_bins = tf.cast(tf.shape(comp_log)[0], tf.float32)
+        t = (target_log - comp_log[0]) / (comp_log[-1] - comp_log[0])
+        t = t * (n_bins - 1)
+        idx_left = tf.cast(tf.floor(t), tf.int32)
+        idx_right = idx_left + 1
+        idx_left = tf.clip_by_value(idx_left, 0, tf.shape(comp)[1] - 1)
+        idx_right = tf.clip_by_value(idx_right, 0, tf.shape(comp)[1] - 1)
+        w = tf.reshape(t - tf.floor(t), (1, -1))
+        y_left = tf.gather(comp, idx_left, axis=1)
+        y_right = tf.gather(comp, idx_right, axis=1)
+        return (1.0 - w) * y_left + w * y_right
+
+    def _build_layers(self):
+        self.layer_norm = keras.layers.LayerNormalization()
+        self.mlp = [
+            keras.layers.Dense(32, activation="relu"),
+            keras.layers.Dense(16, activation="relu"),
+            keras.layers.Dense(self.output_dim, activation="tanh"),
+        ]
+
+    def call(self, summary_variables, training=True, **kwargs):
+        batch_size = tf.shape(summary_variables)[0]
+
+        # ---- Slice raw inputs ----
+        x_planets_raw = tf.cast(
+            tf.math.abs(summary_variables[:, : self.planet_size]), tf.float32
+        )  # (batch, 2)
+
+        i_end = self.planet_size + self.comp_size
+        x_comp_flat = summary_variables[:, self.planet_size : i_end]
+        x_comp = tf.reshape(x_comp_flat, (batch_size,) + self.comp_shape + (1,))
+
+        n_period_bins = tf.cast(tf.shape(x_comp)[1], tf.float32)
+        comp_r = tf.squeeze(tf.reduce_sum(x_comp, axis=1) / n_period_bins, axis=-1)
+        comp_r = self.resample_to_bins(comp_r, self.comp_rad_bins, self.planet_rad_bins)
+        # (batch, 2)
+
+        j_end = i_end + self.comp_size
+        n_stars_raw = tf.cast(
+            summary_variables[:, j_end : j_end + 1] + 1, tf.float32
+        )  # (batch, 1)
+        n_stars = tf.math.log(n_stars_raw + 1.0)
+
+        n_planets = tf.math.log(
+            tf.cast(
+                summary_variables[:, j_end + 1 : j_end + 2] + 1,
+                tf.float32,
+            )
+            + 1.0
+        )
+
+        # ---- Sufficient statistics ----
+        x_rate = x_planets_raw / (n_stars_raw + 1e-6)  # (batch, 2)
+        idem = tf.math.log1p(x_rate / (comp_r + 1e-6))  # corrected log rate per bin
+        anscombe = 2.0 * tf.math.sqrt(x_planets_raw + 0.375)
+
+        # ---- Concatenate and encode ----
+        x = tf.concat([idem, anscombe, comp_r, n_stars, n_planets], axis=-1)
+        # (batch, 2+2+2+1+1 = 8)
+
+        x = self.layer_norm(x)
+        for layer in self.mlp:
             x = layer(x)
 
         return x

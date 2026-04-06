@@ -87,7 +87,7 @@ class ExoplanetSimulator:
         mu_se, mu_sn = theta
 
         w0 = 0.75
-        occ_rate = 10.0  # SANDBOX: change this value to experiment
+        occ_rate = 1.0  # SANDBOX: change this value to experiment
         sigma_se = 0.5   # fixed
         sigma_sn = 1.0   # fixed
 

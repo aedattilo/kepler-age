@@ -90,7 +90,7 @@ class ExoplanetSimulator:
         mu_sn = 2.4    # fixed
         sigma_se = 0.5  # fixed
         sigma_sn = 1.0  # fixed
-        occ_rate = 10.0  # fixed
+        occ_rate = 1.0  # fixed
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)

@@ -205,7 +205,7 @@ for i, (ax, label) in enumerate(zip(axes, param_labels)):
     # 99% confidence envelope for uniform distribution (binomial)
     lo = np.percentile(np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 0.5, axis=0)
     hi = np.percentile(np.random.binomial(n_sbc, 1 / n_bins, (5000, n_bins)), 99.5, axis=0)
-    ax.axhspan(lo.mean(), hi.mean(), color="#cccccc", alpha=0.4, label="99% CI")
+    ax.axhspan(lo[0], hi[0], color="#cccccc", alpha=0.4, label="99% CI")
     ax.set_xlabel(f"Rank of true {label}\namong {n_posterior} posterior samples")
     ax.set_title(label)
     if i == 0:

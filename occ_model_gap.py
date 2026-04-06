@@ -29,7 +29,7 @@ if "KERAS_BACKEND" not in os.environ:
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense  # noqa: E402
+from summary_network import SummaryEncoderGap  # noqa: E402
 from exoplanet_simulator_gap import ExoplanetSimulator  # noqa: E402
 from helper_funcs import get_theta  # noqa: E402
 
@@ -253,7 +253,7 @@ if __name__ == "__main__":
     planet_shape = len(rp_bin_edges) - 1
     comp_shape = (len(x), len(y))
 
-    summary_net = SummaryEncoderDense(
+    summary_net = SummaryEncoderGap(
         planet_rad_bins=rp_bin_edges,
         comp_rad_bins=y,
         planet_shape=planet_shape,
@@ -332,7 +332,7 @@ if __name__ == "__main__":
     )
 
     callback = keras.callbacks.EarlyStopping(
-        monitor="val_loss", patience=50, min_delta=0.0001, restore_best_weights=True
+        monitor="val_loss", patience=50, min_delta=0.0001, #restore_best_weights=True
     )
 
     history = workflow.fit_offline(
@@ -395,3 +395,24 @@ if __name__ == "__main__":
     plt.savefig(os.path.join(run_dir, "post_dists.png"))
 
     ########################################################################
+
+    # Set the number of posterior draws you want to get
+    num_samples = 2_000
+
+    # Simulate validation data (unseen during training)
+    val_sims = simulator.sample(10)
+
+    # Obtain num_samples samples of the parameter posterior for every validation dataset
+    post_draws = workflow.sample(conditions=val_sims, num_samples=num_samples)
+
+    # post_draws is a dictionary of draws with one element per named parameters
+    # post_draws.keys()
+
+    for i in range(10):
+        f = bf.diagnostics.plots.pairs_posterior(
+            estimates=post_draws, 
+            targets=val_sims,
+            dataset_id=i,
+            # variable_names=par_names,
+        )
+        plt.show()
