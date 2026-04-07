@@ -102,6 +102,7 @@ class ExoplanetSimulator:
         # Generate planets per star
         n_planets_per_star = np.random.poisson(lam=occ_rate, size=n_stars)
         total_planets = n_planets_per_star.sum()
+        # print(occ_rate, total_planets)
 
         if total_planets == 0:
             return self._empty_histogram(), avg_comp, std_comp, n_stars
@@ -143,6 +144,7 @@ class ExoplanetSimulator:
 
         star_ids = star_ids[mask]
 
+        # print(len(radii))
         if radii.size == 0:
             return self._empty_histogram(), avg_comp, std_comp, n_stars
 
@@ -152,7 +154,9 @@ class ExoplanetSimulator:
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, self.completeness.shape[1] - 1)
         p_det = self.completeness[star_ids, per_bins, rad_bins]
+        # print(p_det)
         detected_mask = np.random.rand(len(radii)) < p_det
+        # print(detected_mask.sum())
 
         # Define min/max fractional uncertainty
         sigma_min = 0.02  # 2% radius error (high completeness)
@@ -168,10 +172,11 @@ class ExoplanetSimulator:
         noisy_radii = radii[detected_mask] * np.exp(
             np.random.normal(0, frac_sigma, size=frac_sigma.size)
         )
-        # print(radii[detected_mask] - noisy_radii)
+        # print(len(noisy_radii))
 
         # Create histogram
         planet_hist, _ = np.histogram(noisy_radii, bins=self.rp_bin_edges)
+        # print(planet_hist.sum())
 
         return planet_hist, avg_comp, std_comp, n_stars
 

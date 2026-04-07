@@ -44,7 +44,7 @@ def load_completeness(comp_fname):
 
     hdulist = fits.open(comp_fname)
     cumulative_array = hdulist[0].data
-    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1)) * 10
+    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1))
     prihdr = hdulist[0].header
     min_comp_period = prihdr["MINPER"]
     max_comp_period = prihdr["MAXPER"]

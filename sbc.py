@@ -79,7 +79,7 @@ print(f"Stellar catalog: {n_stars_total} stars")
 
 hdulist = fits.open(comp_fname)
 cumulative_array = hdulist[0].data
-probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1)) * 10
+probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1))
 prihdr = hdulist[0].header
 c_pers = np.geomspace(prihdr["MINPER"], prihdr["MAXPER"], prihdr["NPER"])
 c_radii = np.geomspace(prihdr["MINRP"], prihdr["MAXRP"], prihdr["NRP"])

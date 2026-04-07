@@ -61,7 +61,7 @@ stars = pd.read_csv(stellar_fname, delimiter=",")
 n_stars_total = len(stars)
 
 hdulist = fits.open(comp_fname)
-probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1)) * 10
+probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1))
 prihdr = hdulist[0].header
 c_pers = np.geomspace(prihdr["MINPER"], prihdr["MAXPER"], prihdr["NPER"])
 c_radii = np.geomspace(prihdr["MINRP"], prihdr["MAXRP"], prihdr["NRP"])

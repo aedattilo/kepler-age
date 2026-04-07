@@ -77,7 +77,7 @@ n_stars_total = len(stars)
 print(f"n_stars_total: {n_stars_total}", flush=True)
 
 hdulist = fits.open(comp_fname)
-probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1)) * 10
+probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1))
 prihdr = hdulist[0].header
 c_pers = np.geomspace(prihdr["MINPER"], prihdr["MAXPER"], prihdr["NPER"])
 c_radii = np.geomspace(prihdr["MINRP"], prihdr["MAXRP"], prihdr["NRP"])
@@ -328,10 +328,10 @@ for occ_rate in occ_rates:
         workflow.fit_offline(
             data=training_data,
             epochs=epochs,
-            batch_size=4096,
+            batch_size=1028,
             shuffle=True,
             validation_data=val_data,
-            validation_steps=50,
+            validation_steps=100,
             validation_freq=2,
             callbacks=callbacks,
             verbose=2,
