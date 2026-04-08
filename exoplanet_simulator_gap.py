@@ -129,13 +129,25 @@ class ExoplanetSimulator:
         )
         radii = 10**radii
 
-        # periods = np.random.uniform(1, 500, size=total_planets)
-        per = np.geomspace(self.c_pers[0], self.c_pers[-1], 50)
-        pdf_X = np.where(per > 7.6, 1.0, (per / 7.6) ** 1.9)
-        cum_X = np.cumsum(pdf_X)
-        periods = np.interp(
-            np.random.uniform(cum_X[0], cum_X[-1], total_planets), cum_X, per
-        )
+        # Period distribution from Howard+2012, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
+        # SE (1-2 Re): beta=0.26, gamma=2.5, P0=4.10
+        # SN (2-4 Re): beta=0.17, gamma=1.94, P0=11.12
+        per = np.geomspace(1.0, 500.0, 50)
+        periods = np.empty(total_planets)
+
+        pdf_se = per**0.26 * (1 - np.exp(-((per / 4.10) ** 2.5)))
+        cum_se = np.cumsum(pdf_se)
+        if is_se.sum() > 0:
+            periods[is_se] = np.interp(
+                np.random.uniform(cum_se[0], cum_se[-1], is_se.sum()), cum_se, per
+            )
+
+        pdf_sn = per**0.17 * (1 - np.exp(-((per / 11.12) ** 1.94)))
+        cum_sn = np.cumsum(pdf_sn)
+        if (~is_se).sum() > 0:
+            periods[~is_se] = np.interp(
+                np.random.uniform(cum_sn[0], cum_sn[-1], (~is_se).sum()), cum_sn, per
+            )
 
         # Apply radius cuts
         mask = (radii > 0.5) & (radii < 22)

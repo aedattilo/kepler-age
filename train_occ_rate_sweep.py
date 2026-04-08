@@ -89,12 +89,12 @@ _context_all = np.packbits(np.ones(n_stars_total, dtype=bool))
 # ---------------------------------------------------------------------------
 # Model configurations
 # ---------------------------------------------------------------------------
-# n_train for the 4-param model is doubled since it has a harder inference problem
+
 MODELS: Dict[str, Dict[str, Any]] = {
     "gap": {
         "sim_cls": ExoSimGap,
         "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
-        "prior_lower": np.array([0.3]),
+        "prior_lower": np.array([0.05]),
         "prior_upper": np.array([0.95]),
         "cf_depth": 4,
         "output_dim": 8,
@@ -103,9 +103,9 @@ MODELS: Dict[str, Dict[str, Any]] = {
     },
     "sandbox": {
         "sim_cls": ExoSimSandbox,
-        "rp_bin_edges": np.geomspace(1.0, 4.0, 17),
-        "prior_lower": np.array([1.0, 2.2]),
-        "prior_upper": np.array([1.5, 3.0]),
+        "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+        "prior_lower": np.array([0.8, 1.8]),
+        "prior_upper": np.array([1.8, 3.5]),
         "cf_depth": 4,
         "output_dim": 16,
         "n_train": n_train,
@@ -113,12 +113,12 @@ MODELS: Dict[str, Dict[str, Any]] = {
     },
     "main": {
         "sim_cls": ExoSimMain,
-        "rp_bin_edges": np.geomspace(1.0, 4.0, 17),
-        "prior_lower": np.array([1.0, 2.2, 0.5, 0.5]),
-        "prior_upper": np.array([1.5, 3.0, 1.5, 1.5]),
+        "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+        "prior_lower": np.array([0.8, 1.8, 0.1, 0.1]),
+        "prior_upper": np.array([1.8, 3.5, 1.8, 1.8]),
         "cf_depth": 16,
         "output_dim": 32,
-        "n_train": n_train * 2,
+        "n_train": n_train,
         "summary_cls": "dense",
     },
 }
@@ -268,7 +268,7 @@ def run_recovery(workflow, sim, cfg, n_test_sims, n_post):
 # ---------------------------------------------------------------------------
 # Main sweep
 # ---------------------------------------------------------------------------
-occ_rates = np.geomspace(0.5, 50.0, n_occ_rates)
+occ_rates = np.geomspace(0.25, 20.0, n_occ_rates)
 print(f"\nocc_rates: {occ_rates}", flush=True)
 
 os.makedirs(sweep_dir, exist_ok=True)
@@ -320,7 +320,7 @@ for occ_rate in occ_rates:
         callbacks = [
             keras.callbacks.TensorBoard(log_dir=log_dir, histogram_freq=0),
             keras.callbacks.EarlyStopping(
-                monitor="val_loss", patience=30, min_delta=0.0001
+                monitor="val_loss", patience=50, min_delta=0.0001
             ),
         ]
 

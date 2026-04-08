@@ -79,8 +79,8 @@ def load_completeness(comp_fname):
     return probtot_FGK, c_pers, c_radii
 
 
-PRIOR_LOWER = np.array([1.0, 2.2, 0.5, 0.5])  # mu_se, mu_sn, sigma_se, sigma_sn
-PRIOR_UPPER = np.array([1.5, 3.0, 1.5, 1.5])
+PRIOR_LOWER = np.array([0.8, 1.8, 0.1, 0.1])  # mu_se, mu_sn, sigma_se, sigma_sn
+PRIOR_UPPER = np.array([1.8, 3.5, 1.8, 1.8])
 
 
 def prior_fn():

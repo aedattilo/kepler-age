@@ -79,7 +79,7 @@ def load_completeness(comp_fname):
     return probtot_FGK, c_pers, c_radii
 
 
-PRIOR_LOWER = np.array([0.3])  # w0: super-Earth fraction
+PRIOR_LOWER = np.array([0.05])  # w0: super-Earth fraction
 PRIOR_UPPER = np.array(
     [0.95]
 )  # mu_se=1.3, mu_sn=2.4, sigma_se=0.5, sigma_sn=1.0 all fixed

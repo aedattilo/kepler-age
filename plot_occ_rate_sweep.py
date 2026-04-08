@@ -220,10 +220,16 @@ def plot_sbc_ecdf(run_dir, true_theta, post_samples, param_labels, title):
     ranks = np.sum(post_samples < true_theta[:, np.newaxis, :], axis=1)
     x_uniform = np.linspace(0, 1, 200)
 
+    rng = np.random.default_rng(0)
+    sim_counts = rng.binomial(n_test, x_uniform[np.newaxis, :], (5000, len(x_uniform)))
+    ci_lo = np.percentile(sim_counts / n_test, 0.5, axis=0)
+    ci_hi = np.percentile(sim_counts / n_test, 99.5, axis=0)
+
     fig, axes = plt.subplots(1, n_params, figsize=(5 * n_params, 4), squeeze=False)
     for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
         r_norm = np.sort(ranks[:, k] / n_posterior)
         ecdf_y = np.arange(1, n_test + 1) / n_test
+        ax.fill_between(x_uniform, ci_lo, ci_hi, color="#cccccc", alpha=0.4)
         ax.plot(r_norm, ecdf_y, color=NPG[k % len(NPG)], lw=1.8)
         ax.plot(x_uniform, x_uniform, color="#333333", lw=1.2, ls="--", alpha=0.7)
         ax.set_xlabel(f"Normalised rank\n{label}")
