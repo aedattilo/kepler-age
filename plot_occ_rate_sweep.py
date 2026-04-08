@@ -41,15 +41,7 @@ mpl.rcParams.update(
 
 NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]
 
-# ---------------------------------------------------------------------------
-# CLI args
-# ---------------------------------------------------------------------------
-sweep_dir = sys.argv[1]
-metric = sys.argv[2] if len(sys.argv) > 2 else "width68"
-
 VALID_METRICS = ("width68", "rmse", "ci68")
-if metric not in VALID_METRICS:
-    raise ValueError(f"metric must be one of {VALID_METRICS}, got '{metric}'")
 
 METRIC_LABELS = {
     "width68": "Median 68% CI width (normalised)",
@@ -301,79 +293,88 @@ def plot_pairs(run_dir, true_theta, post_samples, param_labels, title, n_cases=4
 
 
 # ---------------------------------------------------------------------------
-# Discover and load all recovery files
+# Entry point
 # ---------------------------------------------------------------------------
-pattern = os.path.join(sweep_dir, "*", "recovery_data.npz")
-npz_files = sorted(glob.glob(pattern))
 
-if not npz_files:
-    raise FileNotFoundError(f"No recovery_data.npz found under {sweep_dir}")
+if __name__ == "__main__":
+    sweep_dir = sys.argv[1]
+    metric = sys.argv[2] if len(sys.argv) > 2 else "width68"
 
-print(f"Found {len(npz_files)} recovery files.")
+    if metric not in VALID_METRICS:
+        raise ValueError(f"metric must be one of {VALID_METRICS}, got '{metric}'")
 
-records: dict = {m: [] for m in MODEL_ORDER}
+    # Discover and load all recovery files
+    pattern = os.path.join(sweep_dir, "*", "recovery_data.npz")
+    npz_files = sorted(glob.glob(pattern))
 
-for fpath in npz_files:
-    run_dir = os.path.dirname(fpath)
-    dirname = os.path.basename(run_dir)
+    if not npz_files:
+        raise FileNotFoundError(f"No recovery_data.npz found under {sweep_dir}")
+
+    print(f"Found {len(npz_files)} recovery files.")
+
+    records: dict = {m: [] for m in MODEL_ORDER}
+
+    for fpath in npz_files:
+        run_dir = os.path.dirname(fpath)
+        dirname = os.path.basename(run_dir)
+
+        for model_name in MODEL_ORDER:
+            if not dirname.startswith(model_name + "_"):
+                continue
+
+            data = np.load(fpath)
+            true_theta = data["true_theta"]  # (n_test, n_params)
+            post_samples = data["post_samples"]  # (n_test, n_posterior, n_params)
+            n_planets = data["n_planets"]  # (n_test,)
+            occ_rate = float(data["occ_rate"])
+            mean_n_planets = float(np.mean(n_planets))
+
+            param_labels = PARAM_LABELS[model_name]
+            title = f"{MODEL_LABELS[model_name]}\nocc_rate={occ_rate:.3f}  "
+            title += f"mean n_planets={mean_n_planets:.0f}"
+
+            print(f"\n{dirname}")
+            plot_recovery(run_dir, true_theta, post_samples, param_labels, title)
+            plot_sbc_ranks(run_dir, true_theta, post_samples, param_labels, title)
+            plot_sbc_ecdf(run_dir, true_theta, post_samples, param_labels, title)
+            plot_pairs(run_dir, true_theta, post_samples, param_labels, title)
+
+            val = compute_metric(metric, true_theta, post_samples)
+            records[model_name].append((mean_n_planets, val, occ_rate))
+            break
+
+    # Summary comparison plot
+    fig, ax = plt.subplots(figsize=(8, 5))
 
     for model_name in MODEL_ORDER:
-        if not dirname.startswith(model_name + "_"):
+        pts = sorted(records[model_name])
+        if not pts:
             continue
+        x = [p[0] for p in pts]
+        y = [p[1] for p in pts]
+        ax.plot(
+            x,
+            y,
+            "o-",
+            color=COLORS[model_name],
+            lw=2,
+            ms=7,
+            label=MODEL_LABELS[model_name],
+        )
 
-        data = np.load(fpath)
-        true_theta = data["true_theta"]  # (n_test, n_params)
-        post_samples = data["post_samples"]  # (n_test, n_posterior, n_params)
-        n_planets = data["n_planets"]  # (n_test,)
-        occ_rate = float(data["occ_rate"])
-        mean_n_planets = float(np.mean(n_planets))
+    if metric == "ci68":
+        ax.axhline(
+            0.68, color="#888888", lw=1.2, ls="--", alpha=0.7, label="Ideal (0.68)"
+        )
 
-        param_labels = PARAM_LABELS[model_name]
-        title = f"{MODEL_LABELS[model_name]}\nocc_rate={occ_rate:.3f}  "
-        title += f"mean n_planets={mean_n_planets:.0f}"
+    ax.set_xlabel("Mean observed planets per test simulation")
+    ax.set_ylabel(METRIC_LABELS[metric])
+    ax.set_title(f"Model comparison — {metric}\n{sweep_dir}")
+    ax.legend(frameon=False, fontsize=9)
+    ax.set_xscale("log")
 
-        print(f"\n{dirname}")
-        plot_recovery(run_dir, true_theta, post_samples, param_labels, title)
-        plot_sbc_ranks(run_dir, true_theta, post_samples, param_labels, title)
-        plot_sbc_ecdf(run_dir, true_theta, post_samples, param_labels, title)
-        plot_pairs(run_dir, true_theta, post_samples, param_labels, title)
-
-        val = compute_metric(metric, true_theta, post_samples)
-        records[model_name].append((mean_n_planets, val, occ_rate))
-        break
-
-# ---------------------------------------------------------------------------
-# Summary comparison plot
-# ---------------------------------------------------------------------------
-fig, ax = plt.subplots(figsize=(8, 5))
-
-for model_name in MODEL_ORDER:
-    pts = sorted(records[model_name])
-    if not pts:
-        continue
-    x = [p[0] for p in pts]
-    y = [p[1] for p in pts]
-    ax.plot(
-        x,
-        y,
-        "o-",
-        color=COLORS[model_name],
-        lw=2,
-        ms=7,
-        label=MODEL_LABELS[model_name],
-    )
-
-if metric == "ci68":
-    ax.axhline(0.68, color="#888888", lw=1.2, ls="--", alpha=0.7, label="Ideal (0.68)")
-
-ax.set_xlabel("Mean observed planets per test simulation")
-ax.set_ylabel(METRIC_LABELS[metric])
-ax.set_title(f"Model comparison — {metric}\n{sweep_dir}")
-ax.legend(frameon=False, fontsize=9)
-ax.set_xscale("log")
-
-plt.tight_layout()
-out = os.path.join(sweep_dir, f"occ_rate_sweep_{metric}.png")
-fig.savefig(out, bbox_inches="tight", dpi=150)
-print(f"\nSaved {out}")
-plt.show()
+    plt.tight_layout()
+    out = os.path.join(sweep_dir, f"occ_rate_sweep_{metric}.png")
+    fig.savefig(out, bbox_inches="tight", dpi=150)
+    print(f"\nSaved {out}")
+    plt.show()

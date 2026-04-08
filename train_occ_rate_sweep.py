@@ -51,85 +51,11 @@ from exoplanet_simulator_sandbox import (
 )  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# CLI args
-# ---------------------------------------------------------------------------
-stellar_fname = sys.argv[1]
-comp_fname = sys.argv[2]
-sweep_dir = sys.argv[3]
-n_occ_rates = int(sys.argv[4]) if len(sys.argv) > 4 else 8
-n_train = int(sys.argv[5]) if len(sys.argv) > 5 else 65536
-epochs = int(sys.argv[6]) if len(sys.argv) > 6 else 300
-n_test = int(sys.argv[7]) if len(sys.argv) > 7 else 100
-n_posterior = int(sys.argv[8]) if len(sys.argv) > 8 else 500
-
-print(f"sweep_dir:    {sweep_dir}")
-print(f"n_occ_rates:  {n_occ_rates}")
-print(f"n_train:      {n_train}")
-print(f"epochs:       {epochs}")
-print(f"n_test:       {n_test}")
-print(f"n_posterior:  {n_posterior}")
-
-# ---------------------------------------------------------------------------
-# Load stellar catalog and completeness
-# ---------------------------------------------------------------------------
-stars = pd.read_csv(stellar_fname, delimiter=",")
-n_stars_total = len(stars)
-print(f"n_stars_total: {n_stars_total}", flush=True)
-
-hdulist = fits.open(comp_fname)
-probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1))
-prihdr = hdulist[0].header
-c_pers = np.geomspace(prihdr["MINPER"], prihdr["MAXPER"], prihdr["NPER"])
-c_radii = np.geomspace(prihdr["MINRP"], prihdr["MAXRP"], prihdr["NRP"])
-comp_shape = (len(c_pers), len(c_radii))
-
-# Fixed context: use all stars (removes n_stars variability from the sweep)
-_context_all = np.packbits(np.ones(n_stars_total, dtype=bool))
-
-# ---------------------------------------------------------------------------
-# Model configurations
-# ---------------------------------------------------------------------------
-
-MODELS: Dict[str, Dict[str, Any]] = {
-    "gap": {
-        "sim_cls": ExoSimGap,
-        "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
-        "prior_lower": np.array([0.05]),
-        "prior_upper": np.array([0.95]),
-        "cf_depth": 4,
-        "output_dim": 8,
-        "n_train": n_train,
-        "summary_cls": "gap",
-    },
-    "sandbox": {
-        "sim_cls": ExoSimSandbox,
-        "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-        "prior_lower": np.array([0.8, 1.8]),
-        "prior_upper": np.array([1.8, 3.5]),
-        "cf_depth": 4,
-        "output_dim": 16,
-        "n_train": n_train,
-        "summary_cls": "dense",
-    },
-    "main": {
-        "sim_cls": ExoSimMain,
-        "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-        "prior_lower": np.array([0.8, 1.8, 0.1, 0.1]),
-        "prior_upper": np.array([1.8, 3.5, 1.8, 1.8]),
-        "cf_depth": 16,
-        "output_dim": 32,
-        "n_train": n_train,
-        "summary_cls": "dense",
-    },
-}
-
-
-# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def generate_data(sim, prior_lower, prior_upper, n_unique, n_repeats=2):
+def generate_data(sim, prior_lower, prior_upper, n_unique, context_all, n_repeats=2):
     """Sobol-sampled training/validation data without saving to disk."""
     sampler = qmc.Sobol(d=len(prior_lower), scramble=True)
     thetas = qmc.scale(sampler.random(n_unique), prior_lower, prior_upper)
@@ -141,11 +67,11 @@ def generate_data(sim, prior_lower, prior_upper, n_unique, n_repeats=2):
     for i, theta in enumerate(thetas):
         if i % 5000 == 0:
             print(f"    simulating {i}/{n_total}...", flush=True)
-        planet_hist, avg_comp, std_comp, n_stars = sim(theta, _context_all.flatten())
+        planet_hist, avg_comp, std_comp, n_stars = sim(theta, context_all.flatten())
         rows.append(
             {
                 "theta": theta,
-                "context": _context_all,
+                "context": context_all,
                 "x_planets": planet_hist.flatten().astype(np.float64),
                 "x_comp": avg_comp.flatten().astype(np.float64),
                 "x_comp_std": std_comp.flatten().astype(np.float64),
@@ -165,7 +91,7 @@ def generate_data(sim, prior_lower, prior_upper, n_unique, n_repeats=2):
     }
 
 
-def build_summary_net(cfg):
+def build_summary_net(cfg, c_radii, comp_shape):
     rp_bin_edges = cfg["rp_bin_edges"]
     planet_shape = len(rp_bin_edges) - 1
     kwargs = dict(
@@ -180,7 +106,7 @@ def build_summary_net(cfg):
     return SummaryEncoderDense(**kwargs)
 
 
-def build_workflow(cfg, sim, run_dir):
+def build_workflow(cfg, sim, run_dir, context_all, c_radii, comp_shape):
     prior_lower = cfg["prior_lower"]
     prior_upper = cfg["prior_upper"]
 
@@ -188,7 +114,7 @@ def build_workflow(cfg, sim, run_dir):
         return dict(theta=np.random.uniform(prior_lower, prior_upper))
 
     def meta_fn():
-        return dict(context=_context_all)
+        return dict(context=context_all)
 
     def likelihood_fn(theta, context):
         if not hasattr(theta, "shape"):
@@ -214,7 +140,7 @@ def build_workflow(cfg, sim, run_dir):
         .rename("theta", "inference_variables")
     )
 
-    summary_net = build_summary_net(cfg)
+    summary_net = build_summary_net(cfg, c_radii, comp_shape)
     inference_net = bf.networks.CouplingFlow(depth=cfg["cf_depth"], transform="affine")
 
     os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
@@ -231,7 +157,7 @@ def build_workflow(cfg, sim, run_dir):
     return workflow, simulator
 
 
-def run_recovery(workflow, sim, cfg, n_test_sims, n_post):
+def run_recovery(workflow, sim, cfg, n_test_sims, n_post, context_all):
     prior_lower = cfg["prior_lower"]
     prior_upper = cfg["prior_upper"]
     n_params = len(prior_lower)
@@ -245,11 +171,11 @@ def run_recovery(workflow, sim, cfg, n_test_sims, n_post):
             print(f"    recovery {i}/{n_test_sims}...", flush=True)
 
         theta = np.random.uniform(prior_lower, prior_upper)
-        planet_hist, avg_comp, std_comp, n_stars = sim(theta, _context_all.flatten())
+        planet_hist, avg_comp, std_comp, n_stars = sim(theta, context_all.flatten())
 
         single = {
             "theta": theta[np.newaxis].astype(np.float64),
-            "context": _context_all[np.newaxis],
+            "context": context_all[np.newaxis],
             "x_planets": planet_hist.flatten()[np.newaxis].astype(np.float64),
             "x_comp": avg_comp.flatten()[np.newaxis].astype(np.float64),
             "x_comp_std": std_comp.flatten()[np.newaxis].astype(np.float64),
@@ -266,92 +192,168 @@ def run_recovery(workflow, sim, cfg, n_test_sims, n_post):
 
 
 # ---------------------------------------------------------------------------
-# Main sweep
+# Entry point
 # ---------------------------------------------------------------------------
-occ_rates = np.geomspace(0.25, 20.0, n_occ_rates)
-print(f"\nocc_rates: {occ_rates}", flush=True)
 
-os.makedirs(sweep_dir, exist_ok=True)
+if __name__ == "__main__":
+    # CLI args
+    stellar_fname = sys.argv[1]
+    comp_fname = sys.argv[2]
+    sweep_dir = sys.argv[3]
+    n_occ_rates = int(sys.argv[4]) if len(sys.argv) > 4 else 8
+    n_train = int(sys.argv[5]) if len(sys.argv) > 5 else 65536
+    epochs = int(sys.argv[6]) if len(sys.argv) > 6 else 300
+    n_test = int(sys.argv[7]) if len(sys.argv) > 7 else 100
+    n_posterior = int(sys.argv[8]) if len(sys.argv) > 8 else 500
 
-for occ_rate in occ_rates:
-    for model_name, cfg in MODELS.items():
-        run_dir = os.path.join(sweep_dir, f"{model_name}_{occ_rate:.3f}")
-        npz_path = os.path.join(run_dir, "recovery_data.npz")
+    print(f"sweep_dir:    {sweep_dir}")
+    print(f"n_occ_rates:  {n_occ_rates}")
+    print(f"n_train:      {n_train}")
+    print(f"epochs:       {epochs}")
+    print(f"n_test:       {n_test}")
+    print(f"n_posterior:  {n_posterior}")
 
-        if os.path.exists(npz_path):
-            print(f"\n[SKIP] {model_name} occ_rate={occ_rate:.3f} — already done")
-            continue
+    # Load stellar catalog and completeness
+    stars = pd.read_csv(stellar_fname, delimiter=",")
+    n_stars_total = len(stars)
+    print(f"n_stars_total: {n_stars_total}", flush=True)
 
-        print(f"\n{'='*60}")
-        print(f"MODEL={model_name}  occ_rate={occ_rate:.3f}")
-        print(f"run_dir: {run_dir}")
-        print(f"{'='*60}", flush=True)
+    hdulist = fits.open(comp_fname)
+    probtot_FGK = np.transpose(hdulist[0].data, axes=(0, 2, 1))
+    prihdr = hdulist[0].header
+    c_pers = np.geomspace(prihdr["MINPER"], prihdr["MAXPER"], prihdr["NPER"])
+    c_radii = np.geomspace(prihdr["MINRP"], prihdr["MAXRP"], prihdr["NRP"])
+    comp_shape = (len(c_pers), len(c_radii))
 
-        os.makedirs(run_dir, exist_ok=True)
+    # Fixed context: use all stars (removes n_stars variability from the sweep)
+    context_all = np.packbits(np.ones(n_stars_total, dtype=bool))
 
-        sim = cfg["sim_cls"](
-            n_stars_total,
-            probtot_FGK,
-            c_radii,
-            c_pers,
-            cfg["rp_bin_edges"],
-            occ_rate=occ_rate,
-        )
+    MODELS: Dict[str, Dict[str, Any]] = {
+        "gap": {
+            "sim_cls": ExoSimGap,
+            "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
+            "prior_lower": np.array([0.05]),
+            "prior_upper": np.array([0.95]),
+            "cf_depth": 4,
+            "output_dim": 8,
+            "n_train": n_train,
+            "summary_cls": "gap",
+        },
+        "sandbox": {
+            "sim_cls": ExoSimSandbox,
+            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+            "prior_lower": np.array([0.8, 1.8]),
+            "prior_upper": np.array([1.8, 3.5]),
+            "cf_depth": 4,
+            "output_dim": 16,
+            "n_train": n_train,
+            "summary_cls": "dense",
+        },
+        "main": {
+            "sim_cls": ExoSimMain,
+            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+            "prior_lower": np.array([0.8, 1.8, 0.1, 0.1]),
+            "prior_upper": np.array([1.8, 3.5, 1.8, 1.8]),
+            "cf_depth": 16,
+            "output_dim": 32,
+            "n_train": n_train,
+            "summary_cls": "dense",
+        },
+    }
 
-        # Generate training data (no pkl save)
-        n_unique = cfg["n_train"] // 2
-        n_val_unique = max(2048, n_unique // 8)
-        print(
-            f"Generating training data ({n_unique}×2={cfg['n_train']})...", flush=True
-        )
-        training_data = generate_data(
-            sim, cfg["prior_lower"], cfg["prior_upper"], n_unique
-        )
-        print(f"Generating validation data ({n_val_unique})...", flush=True)
-        val_data = generate_data(
-            sim, cfg["prior_lower"], cfg["prior_upper"], n_val_unique, n_repeats=1
-        )
+    # Main sweep
+    occ_rates = np.geomspace(0.25, 20.0, n_occ_rates)
+    print(f"\nocc_rates: {occ_rates}", flush=True)
 
-        workflow, _ = build_workflow(cfg, sim, run_dir)
+    os.makedirs(sweep_dir, exist_ok=True)
 
-        log_dir = os.path.join(
-            run_dir, "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        )
-        callbacks = [
-            keras.callbacks.TensorBoard(log_dir=log_dir, histogram_freq=0),
-            keras.callbacks.EarlyStopping(
-                monitor="val_loss", patience=50, min_delta=0.0001
-            ),
-        ]
+    for occ_rate in occ_rates:
+        for model_name, cfg in MODELS.items():
+            run_dir = os.path.join(sweep_dir, f"{model_name}_{occ_rate:.3f}")
+            npz_path = os.path.join(run_dir, "recovery_data.npz")
 
-        print("Training...", flush=True)
-        workflow.fit_offline(
-            data=training_data,
-            epochs=epochs,
-            batch_size=1028,
-            shuffle=True,
-            validation_data=val_data,
-            validation_steps=100,
-            validation_freq=2,
-            callbacks=callbacks,
-            verbose=2,
-        )
+            if os.path.exists(npz_path):
+                print(f"\n[SKIP] {model_name} occ_rate={occ_rate:.3f} — already done")
+                continue
 
-        workflow.approximator.save(os.path.join(run_dir, "model.keras"))
-        print("Model saved.", flush=True)
+            print(f"\n{'='*60}")
+            print(f"MODEL={model_name}  occ_rate={occ_rate:.3f}")
+            print(f"run_dir: {run_dir}")
+            print(f"{'='*60}", flush=True)
 
-        print("Running recovery...", flush=True)
-        true_theta, post_samps, n_planets_arr = run_recovery(
-            workflow, sim, cfg, n_test, n_posterior
-        )
+            os.makedirs(run_dir, exist_ok=True)
 
-        np.savez(
-            npz_path,
-            true_theta=true_theta,
-            post_samples=post_samps,
-            n_planets=n_planets_arr,
-            occ_rate=np.array(occ_rate),
-        )
-        print(f"Saved {npz_path}", flush=True)
+            sim = cfg["sim_cls"](
+                n_stars_total,
+                probtot_FGK,
+                c_radii,
+                c_pers,
+                cfg["rp_bin_edges"],
+                occ_rate=occ_rate,
+            )
 
-print("\nSweep complete.", flush=True)
+            # Generate training data (no pkl save)
+            n_unique = cfg["n_train"] // 2
+            n_val_unique = max(2048, n_unique // 8)
+            print(
+                f"Generating training data ({n_unique}×2={cfg['n_train']})...",
+                flush=True,
+            )
+            training_data = generate_data(
+                sim, cfg["prior_lower"], cfg["prior_upper"], n_unique, context_all
+            )
+            print(f"Generating validation data ({n_val_unique})...", flush=True)
+            val_data = generate_data(
+                sim,
+                cfg["prior_lower"],
+                cfg["prior_upper"],
+                n_val_unique,
+                context_all,
+                n_repeats=1,
+            )
+
+            workflow, _ = build_workflow(
+                cfg, sim, run_dir, context_all, c_radii, comp_shape
+            )
+
+            log_dir = os.path.join(
+                run_dir, "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            )
+            callbacks = [
+                keras.callbacks.TensorBoard(log_dir=log_dir, histogram_freq=0),
+                keras.callbacks.EarlyStopping(
+                    monitor="val_loss", patience=50, min_delta=0.0001
+                ),
+            ]
+
+            print("Training...", flush=True)
+            workflow.fit_offline(
+                data=training_data,
+                epochs=epochs,
+                batch_size=1028,
+                shuffle=True,
+                validation_data=val_data,
+                validation_steps=100,
+                validation_freq=2,
+                callbacks=callbacks,
+                verbose=2,
+            )
+
+            workflow.approximator.save(os.path.join(run_dir, "model.keras"))
+            print("Model saved.", flush=True)
+
+            print("Running recovery...", flush=True)
+            true_theta, post_samps, n_planets_arr = run_recovery(
+                workflow, sim, cfg, n_test, n_posterior, context_all
+            )
+
+            np.savez(
+                npz_path,
+                true_theta=true_theta,
+                post_samples=post_samps,
+                n_planets=n_planets_arr,
+                occ_rate=np.array(occ_rate),
+            )
+            print(f"Saved {npz_path}", flush=True)
+
+    print("\nSweep complete.", flush=True)
