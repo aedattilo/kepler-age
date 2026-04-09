@@ -35,6 +35,20 @@ import keras
 from astropy.io import fits
 from scipy.stats import qmc
 
+# Respect SLURM allocation
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
+# num_cpus = 10
+
+# Force thread usage
+os.environ["OMP_NUM_THREADS"] = str(num_cpus)
+os.environ["MKL_NUM_THREADS"] = str(num_cpus)
+os.environ["OPENBLAS_NUM_THREADS"] = str(num_cpus)
+os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
+os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
+
+os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
+os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
