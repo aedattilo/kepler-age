@@ -240,7 +240,7 @@ def run_diagnostics(sim, true_theta, context_all, cfg, run_dir, n_diag=5):
         if has_bc:
             header += f"  {'BC':>6}"
         print(header, flush=True)
-        print(f"  {'─'*{width - 2}}", flush=True)
+        print("  " + "─" * (width - 2), flush=True)
 
     hists = []
     theta_labels = []
@@ -264,14 +264,21 @@ def run_diagnostics(sim, true_theta, context_all, cfg, run_dir, n_diag=5):
                 if len(theta) == 4:
                     theta_bc = theta
                 else:
+                    # Reconstruct mu_se/mu_sn in _PARAM_NAMES order,
+                    # consuming theta only for non-fixed params
+                    it = iter(theta)
+                    p = {
+                        k: (sim._fixed[k] if sim._fixed[k] is not None else next(it))
+                        for k in ["w0", "mu_se", "mu_sn"]
+                    }
                     theta_bc = np.array(
-                        [theta[0], theta[1], fixed_sigma_se, fixed_sigma_sn]
+                        [p["mu_se"], p["mu_sn"], fixed_sigma_se, fixed_sigma_sn]
                     )
                 row += f"  {bhattacharyya_overlap(theta_bc):6.3f}"
             print(row, flush=True)
 
     if has_diag:
-        print(f"  {'─'*{width - 2}}", flush=True)
+        print("  " + "─" * (width - 2), flush=True)
 
     # Radius histogram figure
     fig, ax = plt.subplots(figsize=(7, 4))
@@ -342,7 +349,7 @@ if __name__ == "__main__":
                 "fixed_mu_se": 1.3,
                 "fixed_mu_sn": 2.4,
                 "fixed_sigma_se": 0.25,
-                "fixed_sigma_sn": 0.5,
+                "fixed_sigma_sn": 0.50,
             },
         },
         "sandbox": {

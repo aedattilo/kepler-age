@@ -12,7 +12,7 @@ class ExoplanetSimulator:
         c_radii,
         c_pers,
         rp_bin_edges,
-        sigma_max=0.30,
+        sigma_max=0.10,
         fixed_w0=None,
         fixed_mu_se=None,
         fixed_mu_sn=None,
