@@ -32,7 +32,15 @@ def completeness_data():
 @pytest.fixture(scope="session")
 def sim(completeness_data):
     completeness, c_pers, c_radii, rp_bin_edges = completeness_data
-    return ExoplanetSimulator(N_STARS, completeness, c_radii, c_pers, rp_bin_edges)
+    return ExoplanetSimulator(
+        N_STARS,
+        completeness,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        fixed_w0=0.5,
+        fixed_occ_rate=1.0,
+    )
 
 
 @pytest.fixture(scope="session")

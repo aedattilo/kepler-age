@@ -31,7 +31,7 @@ if "KERAS_BACKEND" not in os.environ:
 import bayesflow as bf  # noqa: E402
 
 from summary_network import SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator_gap import ExoplanetSimulator  # noqa: E402
+from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 
 mpl.rcParams.update(
     {
@@ -69,7 +69,17 @@ comp_shape = (len(c_pers), len(c_radii))
 n_params = 1
 
 exoplanet_sim = ExoplanetSimulator(
-    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+    n_stars_total,
+    probtot_FGK,
+    c_radii,
+    c_pers,
+    rp_bin_edges,
+    sigma_max=0.10,
+    fixed_mu_se=1.3,
+    fixed_mu_sn=2.4,
+    fixed_sigma_se=0.25,
+    fixed_sigma_sn=0.5,
+    fixed_occ_rate=25.0,
 )
 
 PRIOR_LOWER = np.array([0.3])

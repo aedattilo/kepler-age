@@ -49,7 +49,10 @@ print(f"{'theta':40s}  {'frac_se_true':>13}  {'n_obs_se':>8}  {'n_obs_sn':>8}  {
 print("-" * 90)
 
 for theta in thetas:
-    sim = ExoplanetSimulator(n_stars_total, probtot, c_radii, c_pers, rp_bin_edges, occ_rate=10.0)
+    sim = ExoplanetSimulator(
+        n_stars_total, probtot, c_radii, c_pers, rp_bin_edges,
+        fixed_w0=0.5, fixed_occ_rate=10.0,
+    )
 
 
     frac_true_vals, n_obs_se_vals, n_obs_sn_vals, n_true_vals, n_obs_vals = [], [], [], [], []

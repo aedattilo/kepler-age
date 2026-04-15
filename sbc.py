@@ -92,7 +92,13 @@ comp_shape = (len(c_pers), len(c_radii))
 # Rebuild simulator and BayesFlow components (identical to occ_model.py)
 # ---------------------------------------------------------------------------
 exoplanet_sim = ExoplanetSimulator(
-    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+    n_stars_total,
+    probtot_FGK,
+    c_radii,
+    c_pers,
+    rp_bin_edges,
+    fixed_w0=0.5,
+    fixed_occ_rate=25.0,
 )
 
 PRIOR_LOWER = np.array([1.0, 2.2, 0.5, 0.5])

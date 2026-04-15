@@ -30,7 +30,7 @@ import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
 from summary_network import SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator_gap import ExoplanetSimulator  # noqa: E402
+from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from helper_funcs import get_theta  # noqa: E402
 
 stellar_fname = sys.argv[1]  # "../../completeness/test_stars.txt"
@@ -224,7 +224,17 @@ if __name__ == "__main__":
     ########################################################################
 
     exoplanet_sim = ExoplanetSimulator(
-        n_stars_total, completeness, c_radii, c_pers, rp_bin_edges
+        n_stars_total,
+        completeness,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        sigma_max=0.10,
+        fixed_mu_se=1.3,
+        fixed_mu_sn=2.4,
+        fixed_sigma_se=0.25,
+        fixed_sigma_sn=0.5,
+        fixed_occ_rate=25.0,
     )
 
     simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])

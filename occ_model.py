@@ -232,7 +232,13 @@ if __name__ == "__main__":
     ########################################################################
 
     exoplanet_sim = ExoplanetSimulator(
-        n_stars_total, completeness, c_radii, c_pers, rp_bin_edges
+        n_stars_total,
+        completeness,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        fixed_w0=0.5,
+        fixed_occ_rate=25.0,
     )
 
     simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])

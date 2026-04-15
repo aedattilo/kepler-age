@@ -1,35 +1,40 @@
 import numpy as np
 
+_PARAM_NAMES = ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"]
+
 
 class ExoplanetSimulator:
 
     def __init__(
-        self, n_stars_total, completeness, c_radii, c_pers, rp_bin_edges, occ_rate=1.0
+        self,
+        n_stars_total,
+        completeness,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        sigma_max=0.30,
+        fixed_w0=None,
+        fixed_mu_se=None,
+        fixed_mu_sn=None,
+        fixed_sigma_se=None,
+        fixed_sigma_sn=None,
+        fixed_occ_rate=None,
     ):
-        """
-        Initialize the simulator with fixed data.
-
-        Parameters
-        ----------
-        n_stars_total: int
-                        Total number of stars
-        completeness : array
-            Period-radius completeness for all stars
-        c_radii : array
-            radius completeness bins
-        c_pers : array
-            period completeness bins
-        rp_bin_edges : array
-            Planet radius bin edges
-        occ_rate : float
-            Mean number of planets per star (Poisson rate)
-        """
         self.n_stars_total = n_stars_total
         self.completeness = completeness
         self.c_radii = c_radii
         self.c_pers = c_pers
         self.rp_bin_edges = rp_bin_edges
-        self.occ_rate = occ_rate
+        self.sigma_max = sigma_max
+        self._fixed = {
+            "w0": fixed_w0,
+            "mu_se": fixed_mu_se,
+            "mu_sn": fixed_mu_sn,
+            "sigma_se": fixed_sigma_se,
+            "sigma_sn": fixed_sigma_sn,
+            "occ_rate": fixed_occ_rate,
+        }
+        self.occ_rate = fixed_occ_rate
 
     def get_pop(self, context):
         """
@@ -80,8 +85,8 @@ class ExoplanetSimulator:
 
         Parameters
         ----------
-        theta : array, shape (12,)
-            Population parameters
+        theta : array
+            Population parameters (only the non-fixed ones, in _PARAM_NAMES order)
         context : array, bool
             Context mask for star selection
 
@@ -89,12 +94,20 @@ class ExoplanetSimulator:
         -------
         array : planet histogram
         """
-        mu_se, mu_sn, sigma_se, sigma_sn = theta
+        theta_iter = iter(theta)
+        params = {}
+        for name in _PARAM_NAMES:
+            if self._fixed[name] is not None:
+                params[name] = self._fixed[name]
+            else:
+                params[name] = next(theta_iter)
 
-        w0 = 0.5
-        # mu_se = 1.5
-        # sigma_se = 0.5
-        occ_rate = self.occ_rate
+        w0 = params["w0"]
+        mu_se = params["mu_se"]
+        mu_sn = params["mu_sn"]
+        sigma_se = params["sigma_se"]
+        sigma_sn = params["sigma_sn"]
+        occ_rate = params["occ_rate"]
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)
@@ -102,7 +115,6 @@ class ExoplanetSimulator:
         # Generate planets per star
         n_planets_per_star = np.random.poisson(lam=occ_rate, size=n_stars)
         total_planets = n_planets_per_star.sum()
-        # print(occ_rate, total_planets)
 
         if total_planets == 0:
             return self._empty_histogram(), avg_comp, std_comp, n_stars
@@ -129,7 +141,7 @@ class ExoplanetSimulator:
         )
         radii = 10**radii
 
-        # Period distribution from Dattilo+2023, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
+        # Period distribution from Howard+2012, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
         # SE (1-2 Re): beta=0.26, gamma=2.5, P0=4.10
         # SN (2-4 Re): beta=0.17, gamma=1.94, P0=11.12
         per = np.geomspace(1.0, 500.0, 50)
@@ -156,7 +168,6 @@ class ExoplanetSimulator:
         is_se = is_se[mask]
         star_ids = star_ids[mask]
 
-        # print(len(radii))
         if radii.size == 0:
             return self._empty_histogram(), avg_comp, std_comp, n_stars
 
@@ -166,26 +177,22 @@ class ExoplanetSimulator:
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, self.completeness.shape[1] - 1)
         p_det = self.completeness[star_ids, per_bins, rad_bins]
-        # print(self.completeness[0][0,0], self.completeness[0][0,-1],
-        # self.completeness[0][-1,0], self.completeness[0][-1,-1])
         detected_mask = np.random.rand(len(radii)) < p_det
-        # print(detected_mask[is_se].sum(), detected_mask[~is_se].sum())
 
         # Define min/max fractional uncertainty
-        sigma_min = 0.02  # 2% radius error (high completeness)
-        sigma_max = 0.10  # 30% radius error (low completeness)
+        sigma_min = 0.02
+        sigma_max = self.sigma_max
 
         # Only for detected planets
         p_det_detected = p_det[detected_mask]
 
-        # Map completeness → uncertainty
+        # Map completeness -> uncertainty
         frac_sigma = np.abs(sigma_min + (sigma_max - sigma_min) * (1 - p_det_detected))
 
         # Apply noise in log space
         noisy_radii = radii[detected_mask] * np.exp(
             np.random.normal(0, frac_sigma, size=frac_sigma.size)
         )
-        # print(len(noisy_radii))
 
         # Create histogram
         planet_hist, _ = np.histogram(noisy_radii, bins=self.rp_bin_edges)

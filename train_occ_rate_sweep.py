@@ -60,11 +60,7 @@ from summary_network import (  # noqa: E402, F401 — registers classes for kera
     SummaryEncoderDense,
     SummaryEncoderGap,
 )
-from exoplanet_simulator import ExoplanetSimulator as ExoSimMain  # noqa: E402
-from exoplanet_simulator_gap import ExoplanetSimulator as ExoSimGap  # noqa: E402
-from exoplanet_simulator_sandbox import (  # noqa: E402
-    ExoplanetSimulator as ExoSimSandbox,
-)
+from exoplanet_simulator import ExoplanetSimulator as ExoSim  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -226,8 +222,10 @@ def run_diagnostics(sim, true_theta, context_all, cfg, run_dir, n_diag=5):
     indices = np.linspace(0, len(true_theta) - 1, n_diag, dtype=int)
 
     has_diag = hasattr(sim, "last_diag")
+    fixed_sigma_se = sim._fixed.get("sigma_se")
+    fixed_sigma_sn = sim._fixed.get("sigma_sn")
     has_bc = len(true_theta[0]) == 4 or (
-        "fixed_sigma_se" in cfg and "fixed_sigma_sn" in cfg
+        fixed_sigma_se is not None and fixed_sigma_sn is not None
     )
 
     if has_diag:
@@ -267,12 +265,7 @@ def run_diagnostics(sim, true_theta, context_all, cfg, run_dir, n_diag=5):
                     theta_bc = theta
                 else:
                     theta_bc = np.array(
-                        [
-                            theta[0],
-                            theta[1],
-                            cfg["fixed_sigma_se"],
-                            cfg["fixed_sigma_sn"],
-                        ]
+                        [theta[0], theta[1], fixed_sigma_se, fixed_sigma_sn]
                     )
                 row += f"  {bhattacharyya_overlap(theta_bc):6.3f}"
             print(row, flush=True)
@@ -337,7 +330,6 @@ if __name__ == "__main__":
 
     MODELS: Dict[str, Dict[str, Any]] = {
         "gap": {
-            "sim_cls": ExoSimGap,
             "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
             "prior_lower": np.array([0.05]),
             "prior_upper": np.array([0.95]),
@@ -345,21 +337,30 @@ if __name__ == "__main__":
             "output_dim": 8,
             "n_train": n_train,
             "summary_cls": "gap",
+            "fixed_params": {
+                "sigma_max": 0.10,
+                "fixed_mu_se": 1.3,
+                "fixed_mu_sn": 2.4,
+                "fixed_sigma_se": 0.25,
+                "fixed_sigma_sn": 0.5,
+            },
         },
         "sandbox": {
-            "sim_cls": ExoSimSandbox,
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
             "prior_lower": np.array([0.8, 1.8]),
             "prior_upper": np.array([1.8, 3.5]),
-            "fixed_sigma_se": 0.25,
-            "fixed_sigma_sn": 0.50,
             "cf_depth": 4,
             "output_dim": 16,
             "n_train": n_train,
             "summary_cls": "dense",
+            "fixed_params": {
+                "sigma_max": 0.10,
+                "fixed_w0": 0.5,
+                "fixed_sigma_se": 0.25,
+                "fixed_sigma_sn": 0.50,
+            },
         },
         "main": {
-            "sim_cls": ExoSimMain,
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
             "prior_lower": np.array([0.8, 1.8, 0.05, 0.05]),
             "prior_upper": np.array([1.8, 3.5, 0.75, 0.75]),
@@ -367,6 +368,9 @@ if __name__ == "__main__":
             "output_dim": 32,
             "n_train": n_train,
             "summary_cls": "dense",
+            "fixed_params": {
+                "fixed_w0": 0.5,
+            },
         },
     }
 
@@ -392,13 +396,14 @@ if __name__ == "__main__":
 
             os.makedirs(run_dir, exist_ok=True)
 
-            sim = cfg["sim_cls"](
+            sim = ExoSim(
                 n_stars_total,
                 probtot_FGK,
                 c_radii,
                 c_pers,
                 cfg["rp_bin_edges"],
-                occ_rate=occ_rate,
+                fixed_occ_rate=occ_rate,
+                **cfg["fixed_params"],
             )
 
             # Generate training data (no pkl save)

@@ -14,8 +14,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from constants import N_PERIOD, N_RADIUS, N_STARS
-from exoplanet_simulator_gap import ExoplanetSimulator as SimGap
-from exoplanet_simulator_sandbox import ExoplanetSimulator as SimSandbox
+from exoplanet_simulator import ExoplanetSimulator
 
 N_RP_BINS_GAP = 2       # [1.0, 1.8, 4.0]
 N_RP_BINS_SANDBOX = 16  # geomspace(1.0, 4.0, 17)
@@ -47,14 +46,37 @@ def context():
 def sim_gap(completeness):
     data, c_pers, c_radii = completeness
     rp_bin_edges = np.array([1.0, 1.8, 4.0])
-    return SimGap(N_STARS, data, c_radii, c_pers, rp_bin_edges)
+    return ExoplanetSimulator(
+        N_STARS,
+        data,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        sigma_max=0.10,
+        fixed_mu_se=1.3,
+        fixed_mu_sn=2.4,
+        fixed_sigma_se=0.25,
+        fixed_sigma_sn=0.5,
+        fixed_occ_rate=1.0,
+    )
 
 
 @pytest.fixture(scope="module")
 def sim_sandbox(completeness):
     data, c_pers, c_radii = completeness
     rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS_SANDBOX + 1)
-    return SimSandbox(N_STARS, data, c_radii, c_pers, rp_bin_edges)
+    return ExoplanetSimulator(
+        N_STARS,
+        data,
+        c_radii,
+        c_pers,
+        rp_bin_edges,
+        sigma_max=0.10,
+        fixed_w0=0.5,
+        fixed_sigma_se=0.25,
+        fixed_sigma_sn=0.5,
+        fixed_occ_rate=1.0,
+    )
 
 
 @pytest.fixture

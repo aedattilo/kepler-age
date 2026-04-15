@@ -22,7 +22,7 @@ import bayesflow as bf
 from summary_network import (  # noqa: F401 — required for keras deserialization
     SummaryEncoderDense,
 )
-from exoplanet_simulator_sandbox import ExoplanetSimulator
+from exoplanet_simulator import ExoplanetSimulator
 
 # ---------------------------------------------------------------------------
 # CLI args
@@ -74,7 +74,16 @@ n_params = len(param_labels)
 # Simulator
 # ---------------------------------------------------------------------------
 exoplanet_sim = ExoplanetSimulator(
-    n_stars_total, probtot_FGK, c_radii, c_pers, rp_bin_edges
+    n_stars_total,
+    probtot_FGK,
+    c_radii,
+    c_pers,
+    rp_bin_edges,
+    sigma_max=0.10,
+    fixed_w0=0.5,
+    fixed_sigma_se=0.25,
+    fixed_sigma_sn=0.5,
+    fixed_occ_rate=25.0,
 )
 
 
