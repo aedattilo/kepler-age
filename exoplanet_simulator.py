@@ -91,7 +91,7 @@ class ExoplanetSimulator:
         """
         mu_se, mu_sn, sigma_se, sigma_sn = theta
 
-        w0 = 0.75
+        w0 = 0.5
         # mu_se = 1.5
         # sigma_se = 0.5
         occ_rate = self.occ_rate
@@ -129,7 +129,7 @@ class ExoplanetSimulator:
         )
         radii = 10**radii
 
-        # Period distribution from Howard+2012, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
+        # Period distribution from Dattilo+2023, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
         # SE (1-2 Re): beta=0.26, gamma=2.5, P0=4.10
         # SN (2-4 Re): beta=0.17, gamma=1.94, P0=11.12
         per = np.geomspace(1.0, 500.0, 50)
@@ -153,7 +153,7 @@ class ExoplanetSimulator:
         mask = (radii > 0.5) & (radii < 22)
         radii = radii[mask]
         periods = periods[mask]
-
+        is_se = is_se[mask]
         star_ids = star_ids[mask]
 
         # print(len(radii))
@@ -166,13 +166,14 @@ class ExoplanetSimulator:
         per_bins = np.digitize(periods, self.c_pers)
         per_bins = np.clip(per_bins, 0, self.completeness.shape[1] - 1)
         p_det = self.completeness[star_ids, per_bins, rad_bins]
-        # print(p_det)
+        # print(self.completeness[0][0,0], self.completeness[0][0,-1],
+        # self.completeness[0][-1,0], self.completeness[0][-1,-1])
         detected_mask = np.random.rand(len(radii)) < p_det
-        # print(detected_mask.sum())
+        # print(detected_mask[is_se].sum(), detected_mask[~is_se].sum())
 
         # Define min/max fractional uncertainty
         sigma_min = 0.02  # 2% radius error (high completeness)
-        sigma_max = 0.30  # 30% radius error (low completeness)
+        sigma_max = 0.10  # 30% radius error (low completeness)
 
         # Only for detected planets
         p_det_detected = p_det[detected_mask]
@@ -188,7 +189,21 @@ class ExoplanetSimulator:
 
         # Create histogram
         planet_hist, _ = np.histogram(noisy_radii, bins=self.rp_bin_edges)
-        # print(planet_hist.sum())
+
+        # Diagnostics: SE fraction in true vs observed population
+        n_true = len(is_se)
+        n_true_se = is_se.sum()
+        is_se_det = is_se[detected_mask]
+        n_obs = len(is_se_det)
+        n_obs_se = is_se_det.sum()
+        self.last_diag = {
+            "n_true": n_true,
+            "n_true_se": n_true_se,
+            "frac_se_true": n_true_se / n_true if n_true > 0 else np.nan,
+            "n_obs": n_obs,
+            "n_obs_se": n_obs_se,
+            "frac_se_obs": n_obs_se / n_obs if n_obs > 0 else np.nan,
+        }
 
         return planet_hist, avg_comp, std_comp, n_stars
 

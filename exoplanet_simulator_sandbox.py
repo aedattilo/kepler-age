@@ -91,10 +91,10 @@ class ExoplanetSimulator:
         """
         mu_se, mu_sn = theta
 
-        w0 = 0.75
+        w0 = 0.5
         occ_rate = self.occ_rate
-        sigma_se = 0.5  # fixed
-        sigma_sn = 1.0  # fixed
+        sigma_se = 0.25  # fixed
+        sigma_sn = 0.5  # fixed
 
         c, n_stars, comp = self.get_pop(context)
         avg_comp, std_comp = self.avg_completeness(context)
@@ -168,7 +168,7 @@ class ExoplanetSimulator:
 
         # Define min/max fractional uncertainty
         sigma_min = 0.02  # 2% radius error (high completeness)
-        sigma_max = 0.30  # 30% radius error (low completeness)
+        sigma_max = 0.10  # 30% radius error (low completeness)
 
         # Only for detected planets
         p_det_detected = p_det[detected_mask]

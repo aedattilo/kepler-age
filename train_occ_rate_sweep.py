@@ -32,6 +32,7 @@ from typing import Any, Dict
 import numpy as np
 import pandas as pd
 import keras
+import matplotlib.pyplot as plt
 from astropy.io import fits
 from scipy.stats import qmc
 
@@ -48,21 +49,22 @@ os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
 
 os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
 os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
 import bayesflow as bf  # noqa: E402
 
-from summary_network import (  # noqa: F401 — registers classes for keras serialization
+from summary_network import (  # noqa: E402, F401 — registers classes for keras serialization
     SummaryEncoderDense,
     SummaryEncoderGap,
 )
 from exoplanet_simulator import ExoplanetSimulator as ExoSimMain  # noqa: E402
 from exoplanet_simulator_gap import ExoplanetSimulator as ExoSimGap  # noqa: E402
-from exoplanet_simulator_sandbox import (
+from exoplanet_simulator_sandbox import (  # noqa: E402
     ExoplanetSimulator as ExoSimSandbox,
-)  # noqa: E402
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -205,6 +207,97 @@ def run_recovery(workflow, sim, cfg, n_test_sims, n_post, context_all):
     return true_theta, post_samples, n_planets_arr
 
 
+def bhattacharyya_overlap(theta):
+    """Bhattacharyya coefficient between SE and SN log-Gaussian radius distributions.
+    Requires theta = [mu_se, mu_sn, sigma_se, sigma_sn]. Returns value in [0, 1]."""
+    mu_se, mu_sn, sigma_se, sigma_sn = theta
+    mu1 = np.log10(mu_se)
+    mu2 = np.log10(mu_sn)
+    s1 = np.sqrt(np.log1p((sigma_se / mu_se) ** 2)) / np.log(10)
+    s2 = np.sqrt(np.log1p((sigma_sn / mu_sn) ** 2)) / np.log(10)
+    return np.sqrt(2 * s1 * s2 / (s1**2 + s2**2)) * np.exp(
+        -0.25 * (mu1 - mu2) ** 2 / (s1**2 + s2**2)
+    )
+
+
+def run_diagnostics(sim, true_theta, context_all, cfg, run_dir, n_diag=5):
+    """Re-simulate n_diag thetas from recovery, print SE/SN counts, save radius histogram."""
+    rp_bin_edges = cfg["rp_bin_edges"]
+    indices = np.linspace(0, len(true_theta) - 1, n_diag, dtype=int)
+
+    has_diag = hasattr(sim, "last_diag")
+    has_bc = len(true_theta[0]) == 4 or (
+        "fixed_sigma_se" in cfg and "fixed_sigma_sn" in cfg
+    )
+
+    if has_diag:
+        width = 80 if has_bc else 68
+        print(f"\n{'─'*width}", flush=True)
+        print(f"{'Diagnostics: SE/SN planet counts':^{width}}", flush=True)
+        print(f"{'─'*width}", flush=True)
+        header = (
+            f"  {'theta':30s}  {'n_true_SE':>9}  {'n_true_SN':>9}"
+            f"  {'n_obs_SE':>8}  {'n_obs_SN':>8}"
+        )
+        if has_bc:
+            header += f"  {'BC':>6}"
+        print(header, flush=True)
+        print(f"  {'─'*{width - 2}}", flush=True)
+
+    hists = []
+    theta_labels = []
+
+    for idx in indices:
+        theta = true_theta[idx]
+        planet_hist, _, _, _ = sim(theta, context_all.flatten())
+        hists.append(planet_hist)
+        label = "[" + ", ".join(f"{v:.2f}" for v in theta) + "]"
+        theta_labels.append(label)
+
+        if has_diag:
+            d = sim.last_diag
+            n_true_sn = d["n_true"] - d["n_true_se"]
+            n_obs_sn = d["n_obs"] - d["n_obs_se"]
+            row = (
+                f"  {label:30s}  {d['n_true_se']:9d}  {n_true_sn:9d}"
+                f"  {d['n_obs_se']:8d}  {n_obs_sn:8d}"
+            )
+            if has_bc:
+                if len(theta) == 4:
+                    theta_bc = theta
+                else:
+                    theta_bc = np.array(
+                        [
+                            theta[0],
+                            theta[1],
+                            cfg["fixed_sigma_se"],
+                            cfg["fixed_sigma_sn"],
+                        ]
+                    )
+                row += f"  {bhattacharyya_overlap(theta_bc):6.3f}"
+            print(row, flush=True)
+
+    if has_diag:
+        print(f"  {'─'*{width - 2}}", flush=True)
+
+    # Radius histogram figure
+    fig, ax = plt.subplots(figsize=(7, 4))
+    for hist, label in zip(hists, theta_labels):
+        ax.stairs(hist, rp_bin_edges, label=label, lw=4, alpha=0.3)
+    ax.set_xscale("log")
+    ax.set_xlabel("Planet radius (R$_\\oplus$)")
+    ax.set_ylabel("Observed planet count")
+    ax.set_title(
+        f"Observed radius distributions — {cfg.get('model_name', '')}  occ_rate={sim.occ_rate:.3f}"
+    )
+    ax.legend(fontsize=7, title="theta")
+    fig.tight_layout()
+    fig_path = os.path.join(run_dir, "diag_radius_hist.png")
+    fig.savefig(fig_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved {fig_path}", flush=True)
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -258,6 +351,8 @@ if __name__ == "__main__":
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
             "prior_lower": np.array([0.8, 1.8]),
             "prior_upper": np.array([1.8, 3.5]),
+            "fixed_sigma_se": 0.25,
+            "fixed_sigma_sn": 0.50,
             "cf_depth": 4,
             "output_dim": 16,
             "n_train": n_train,
@@ -266,8 +361,8 @@ if __name__ == "__main__":
         "main": {
             "sim_cls": ExoSimMain,
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-            "prior_lower": np.array([0.8, 1.8, 0.1, 0.1]),
-            "prior_upper": np.array([1.8, 3.5, 1.8, 1.8]),
+            "prior_lower": np.array([0.8, 1.8, 0.05, 0.05]),
+            "prior_upper": np.array([1.8, 3.5, 0.75, 0.75]),
             "cf_depth": 16,
             "output_dim": 32,
             "n_train": n_train,
@@ -341,7 +436,7 @@ if __name__ == "__main__":
             ]
 
             print("Training...", flush=True)
-            workflow.fit_offline(
+            history = workflow.fit_offline(
                 data=training_data,
                 epochs=epochs,
                 batch_size=1028,
@@ -352,6 +447,20 @@ if __name__ == "__main__":
                 callbacks=callbacks,
                 verbose=2,
             )
+
+            # Save loss curve
+            fig, ax = plt.subplots(figsize=(7, 4))
+            ax.plot(history.history["loss"], label="train")
+            if "val_loss" in history.history:
+                val_epochs = range(1, len(history.history["val_loss"]) * 2, 2)
+                ax.plot(val_epochs, history.history["val_loss"], label="val")
+            ax.set_xlabel("Epoch")
+            ax.set_ylabel("Loss")
+            ax.set_title(f"{model_name}  occ_rate={occ_rate:.3f}")
+            ax.legend()
+            fig.tight_layout()
+            fig.savefig(os.path.join(run_dir, "loss.png"), dpi=150)
+            plt.close(fig)
 
             workflow.approximator.save(os.path.join(run_dir, "model.keras"))
             print("Model saved.", flush=True)
@@ -369,5 +478,8 @@ if __name__ == "__main__":
                 occ_rate=np.array(occ_rate),
             )
             print(f"Saved {npz_path}", flush=True)
+
+            cfg["model_name"] = model_name
+            run_diagnostics(sim, true_theta, context_all, cfg, run_dir)
 
     print("\nSweep complete.", flush=True)
