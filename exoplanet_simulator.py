@@ -109,8 +109,14 @@ class ExoplanetSimulator:
         sigma_sn = params["sigma_sn"]
         occ_rate = params["occ_rate"]
 
-        c, n_stars, comp = self.get_pop(context)
-        avg_comp, std_comp = self.avg_completeness(context)
+        # Unpack context once; compute avg/std completeness from the same
+        # slice to avoid loading self.completeness[c] twice.
+        c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
+        n_stars = int(c.sum())
+        comp = self.completeness[c]
+        avg_comp = np.mean(comp, axis=0)
+        std_comp = np.std(comp, axis=0)
+        del comp  # free the large per-star array immediately
 
         # Generate planets per star
         n_planets_per_star = np.random.poisson(lam=occ_rate, size=n_stars)

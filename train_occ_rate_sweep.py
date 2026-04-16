@@ -26,6 +26,7 @@ recovery_data.npz keys:
 
 import sys
 import os
+import pickle
 import datetime
 from typing import Any, Dict
 
@@ -413,25 +414,47 @@ if __name__ == "__main__":
                 **cfg["fixed_params"],
             )
 
-            # Generate training data (no pkl save)
+            # Load or generate training/validation data
+            # Data is per (model, occ_rate): each model has different priors
+            # and fixed params, so datasets cannot be shared across models.
+            data_stem = os.path.join(sweep_dir, f"data_{model_name}_{occ_rate:.3f}")
+            train_pkl = data_stem + "_train.pkl"
+            val_pkl = data_stem + "_val.pkl"
+
             n_unique = cfg["n_train"] // 2
             n_val_unique = max(2048, n_unique // 8)
-            print(
-                f"Generating training data ({n_unique}×2={cfg['n_train']})...",
-                flush=True,
-            )
-            training_data = generate_data(
-                sim, cfg["prior_lower"], cfg["prior_upper"], n_unique, context_all
-            )
-            print(f"Generating validation data ({n_val_unique})...", flush=True)
-            val_data = generate_data(
-                sim,
-                cfg["prior_lower"],
-                cfg["prior_upper"],
-                n_val_unique,
-                context_all,
-                n_repeats=1,
-            )
+
+            if os.path.exists(train_pkl) and os.path.exists(val_pkl):
+                print(f"Loading training data from {train_pkl}...", flush=True)
+                with open(train_pkl, "rb") as f:
+                    training_data = pickle.load(f)
+                print(f"Loading validation data from {val_pkl}...", flush=True)
+                with open(val_pkl, "rb") as f:
+                    val_data = pickle.load(f)
+            else:
+                print(
+                    f"Generating training data ({n_unique}×2={cfg['n_train']})...",
+                    flush=True,
+                )
+                training_data = generate_data(
+                    sim, cfg["prior_lower"], cfg["prior_upper"], n_unique, context_all
+                )
+                with open(train_pkl, "wb") as f:  # type: ignore[assignment]
+                    pickle.dump(training_data, f)
+                print(f"Saved {train_pkl}", flush=True)
+
+                print(f"Generating validation data ({n_val_unique})...", flush=True)
+                val_data = generate_data(
+                    sim,
+                    cfg["prior_lower"],
+                    cfg["prior_upper"],
+                    n_val_unique,
+                    context_all,
+                    n_repeats=1,
+                )
+                with open(val_pkl, "wb") as f:  # type: ignore[assignment]
+                    pickle.dump(val_data, f)
+                print(f"Saved {val_pkl}", flush=True)
 
             workflow, _ = build_workflow(
                 cfg, sim, run_dir, context_all, c_radii, comp_shape
