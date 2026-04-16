@@ -383,7 +383,7 @@ if __name__ == "__main__":
     }
 
     # Main sweep
-    occ_rates = np.geomspace(0.25, 20.0, n_occ_rates)
+    occ_rates = np.geomspace(0.01, 2.0, n_occ_rates)
     print(f"\nocc_rates: {occ_rates}", flush=True)
 
     os.makedirs(sweep_dir, exist_ok=True)
