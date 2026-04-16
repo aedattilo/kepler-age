@@ -1,117 +1,217 @@
+"""
+Train a BayesFlow NPE model for exoplanet occurrence rate inference.
+
+Three model variants share this file; the variant is selected via CLI:
+
+  gap     — infers w0 (SE fraction) only; all other params fixed.
+            Optimised for small stellar samples (~100 detected planets).
+  sandbox — infers mu_se, mu_sn (peak locations); all other params fixed.
+            Optimised for small stellar samples.
+  main    — infers all 6 params: w0, mu_se, mu_sn, sigma_se, sigma_sn,
+            occ_rate.  Optimised for large stellar samples (>10k stars).
+
+Usage:
+    python occ_model.py <stellar_fname> <comp_fname> <prefix> <model>
+                        [epochs=300] [batch=4096]
+
+Output:
+    runs/<prefix>_<model>_<cf_depth>_<output_dim>_<epochs>/
+        model.keras   checkpoints/   tb/   loss.png   post_dists.png
+"""
+
 import os
 import sys
 import pickle
 import datetime
+from multiprocessing import get_context
+from typing import Any, Callable, Dict
 
 import numpy as np
 import matplotlib.pyplot as plt
 import pandas as pd
-
+import corner
 from astropy.io import fits
+from scipy.stats import qmc
 
-# Respect SLURM allocation
-# num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
-num_cpus = 10
+# ---------------------------------------------------------------------------
+# Thread / backend configuration (must come before keras/tensorflow imports)
+# ---------------------------------------------------------------------------
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 10))
 
-# Force thread usage
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
 os.environ["MKL_NUM_THREADS"] = str(num_cpus)
 os.environ["OPENBLAS_NUM_THREADS"] = str(num_cpus)
 os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
 os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
-
 os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
 os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 
-# Set backend before importing keras/bayesflow
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
+
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense  # noqa: E402
+from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
-from helper_funcs import get_theta  # noqa: E402
+from helper_funcs import get_theta  # noqa: E402, F401
 
-stellar_fname = sys.argv[1]  # "../../completeness/test_stars.txt"
-comp_fname = sys.argv[
-    2
-]  # "../../completeness/comp/out20260112_FGK_sample_stack.fits.gz"
-f_pre = sys.argv[3]  # out0403
-cf_depth = int(sys.argv[4])  # 16
-o_dim = int(sys.argv[5])  # 16
-epochs = int(sys.argv[6])  # 400
-batch = int(sys.argv[7])  # 4096
-# initial_epoch = int(sys.argv[8]) if len(sys.argv) > 8 else 0  # resume from epoch N
+# ---------------------------------------------------------------------------
+# Parallel simulation worker (must be module-level for pickle)
+# ---------------------------------------------------------------------------
 
-f_out = f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(epochs)
-
-run_dir = os.path.join("runs", f_out)
-
-n_stars_total: int = 0  # set by total_stellar()
+_w_sim: Any = None
+_w_n_stars_total: int = 0
+_w_n_stars_min: int = 0
+_w_n_stars_max: int = 0
 
 
-def total_stellar(stellar_fname):
+def _worker_init(
+    sim: Any, n_stars_total: int, n_stars_min: int, n_stars_max: int
+) -> None:
+    """Set per-process worker state and re-seed RNG so workers diverge."""
+    np.random.seed()
+    global _w_sim, _w_n_stars_total, _w_n_stars_min, _w_n_stars_max
+    _w_sim = sim
+    _w_n_stars_total = n_stars_total
+    _w_n_stars_min = n_stars_min
+    _w_n_stars_max = n_stars_max
 
-    stars = pd.read_csv(stellar_fname, delimiter=",")
-    global n_stars_total
-    n_stars_total = len(stars)
 
-    return n_stars_total
+def _simulate_one_impl(
+    theta: np.ndarray, sim: Any, n_stars_total: int, n_stars_min: int, n_stars_max: int
+) -> Dict[str, Any]:
+    log_n = np.random.uniform(np.log(n_stars_min), np.log(n_stars_max))
+    n_stars = min(int(np.exp(log_n)), n_stars_total)
+    c = np.zeros(n_stars_total, dtype=bool)
+    c[np.random.choice(n_stars_total, n_stars, replace=False)] = True
+    context = np.packbits(c)
+    planet_hist, avg_comp, std_comp, n_stars_out = sim(theta, context.flatten())
+    return {
+        "theta": theta,
+        "context": context,
+        "x_planets": planet_hist.flatten(),
+        "x_comp": avg_comp.flatten(),
+        "x_comp_std": std_comp.flatten(),
+        "n_stars": n_stars_out,
+        "n_planets": int(planet_hist.sum()),
+    }
 
 
-def load_completeness(comp_fname):
+def _simulate_one(theta: np.ndarray) -> Dict[str, Any]:
+    """Worker entry point — uses globals set by _worker_init."""
+    return _simulate_one_impl(
+        theta, _w_sim, _w_n_stars_total, _w_n_stars_min, _w_n_stars_max
+    )
 
+
+# ---------------------------------------------------------------------------
+# Data loading
+# ---------------------------------------------------------------------------
+
+
+def load_stars(stellar_fname: str) -> int:
+    return len(pd.read_csv(stellar_fname, delimiter=","))
+
+
+def load_completeness(comp_fname: str):
     hdulist = fits.open(comp_fname)
-    cumulative_array = hdulist[0].data
-    probtot_FGK = np.transpose(cumulative_array, axes=(0, 2, 1))
-    prihdr = hdulist[0].header
-    min_comp_period = prihdr["MINPER"]
-    max_comp_period = prihdr["MAXPER"]
-    n_comp_period = prihdr["NPER"]
-    min_comp_rp = prihdr["MINRP"]
-    max_comp_rp = prihdr["MAXRP"]
-    n_comp_rp = prihdr["NRP"]
-
-    c_pers = np.geomspace(min_comp_period, max_comp_period, n_comp_period)
-    c_radii = np.geomspace(min_comp_rp, max_comp_rp, n_comp_rp)
-
-    return probtot_FGK, c_pers, c_radii
+    probtot = np.transpose(hdulist[0].data, axes=(0, 2, 1))
+    hdr = hdulist[0].header
+    c_pers = np.geomspace(hdr["MINPER"], hdr["MAXPER"], hdr["NPER"])
+    c_radii = np.geomspace(hdr["MINRP"], hdr["MAXRP"], hdr["NRP"])
+    return probtot, c_pers, c_radii
 
 
-PRIOR_LOWER = np.array([0.8, 1.8, 0.1, 0.1])  # mu_se, mu_sn, sigma_se, sigma_sn
-PRIOR_UPPER = np.array([1.8, 3.5, 1.8, 1.8])
+# ---------------------------------------------------------------------------
+# BayesFlow function factories
+# ---------------------------------------------------------------------------
 
 
-def prior_fn():
-    theta = np.random.uniform(PRIOR_LOWER, PRIOR_UPPER)
-    return dict(theta=theta)
+def make_prior_fn(prior_lower: np.ndarray, prior_upper: np.ndarray) -> Callable:
+    def prior_fn():
+        return dict(theta=np.random.uniform(prior_lower, prior_upper))
+
+    return prior_fn
 
 
-def simulate_sobol(n_samples, n_repeats=1):
+def make_meta_fn(n_stars_total: int, n_stars_min: int, n_stars_max: int) -> Callable:
+    """Return a meta_fn that draws n_stars log-uniformly from [n_stars_min, n_stars_max]."""
+
+    def meta_fn():
+        log_n = np.random.uniform(np.log(n_stars_min), np.log(n_stars_max))
+        n_stars = min(int(np.exp(log_n)), n_stars_total)
+        c = np.zeros(n_stars_total, dtype=bool)
+        c[np.random.choice(n_stars_total, n_stars, replace=False)] = True
+        return dict(context=np.packbits(c))
+
+    return meta_fn
+
+
+def make_likelihood_fn(sim: ExoplanetSimulator) -> Callable:
+    def likelihood_fn(theta, context):
+        if not hasattr(theta, "shape"):
+            theta = np.array(theta)
+        planet_hist, avg_comp, std_comp, n_stars = sim(theta, context.flatten())
+        return dict(
+            x_planets=planet_hist.flatten(),
+            x_comp=avg_comp.flatten(),
+            x_comp_std=std_comp.flatten(),
+            n_stars=n_stars,
+            n_planets=int(planet_hist.sum()),
+        )
+
+    return likelihood_fn
+
+
+# ---------------------------------------------------------------------------
+# Training data generation
+# ---------------------------------------------------------------------------
+
+
+def simulate_sobol(
+    prior_lower: np.ndarray,
+    prior_upper: np.ndarray,
+    sim: ExoplanetSimulator,
+    n_stars_min: int,
+    n_stars_max: int,
+    n_samples: int,
+    n_repeats: int = 1,
+    n_cpus: int = 1,
+) -> Dict[str, np.ndarray]:
+    """Sobol-sampled training data. n_samples must be a power of 2.
+
+    When n_cpus > 1 the simulations are parallelised across worker processes
+    using fork (Linux/macOS).  Each worker receives a copy of sim at pool
+    creation time; subsequent tasks send only the theta vector (~8 bytes).
     """
-    Generate training data with Sobol-sampled theta for better prior coverage.
-
-    n_samples: number of unique theta values (should be a power of 2)
-    n_repeats: independent simulator draws per theta (different context/noise each time)
-    """
-    from scipy.stats import qmc
-
-    sampler = qmc.Sobol(d=len(PRIOR_LOWER), scramble=True)
-    unit_samples = sampler.random(n_samples)
-    thetas = qmc.scale(unit_samples, PRIOR_LOWER, PRIOR_UPPER)
-
+    sampler = qmc.Sobol(d=len(prior_lower), scramble=True)
+    thetas = qmc.scale(sampler.random(n_samples), prior_lower, prior_upper)
     if n_repeats > 1:
         thetas = np.repeat(thetas, n_repeats, axis=0)
 
     n_total = len(thetas)
-    rows = []
-    for i, theta in enumerate(thetas):
-        if i % 10_000 == 0:
-            print(f"  simulating {i}/{n_total}...", flush=True)
-        context = meta_fn()["context"]
-        obs = likelihood_fn(theta, context)
-        rows.append({"theta": theta, "context": context, **obs})
+
+    if n_cpus > 1:
+        chunksize = max(1, n_total // (n_cpus * 20))
+        ctx = get_context("fork")
+        with ctx.Pool(
+            processes=n_cpus,
+            initializer=_worker_init,
+            initargs=(sim, sim.n_stars_total, n_stars_min, n_stars_max),
+        ) as pool:
+            rows = pool.map(_simulate_one, thetas, chunksize=chunksize)
+    else:
+        rows = []
+        for i, theta in enumerate(thetas):
+            if i % 10_000 == 0:
+                print(f"  simulating {i}/{n_total}...", flush=True)
+            rows.append(
+                _simulate_one_impl(
+                    theta, sim, sim.n_stars_total, n_stars_min, n_stars_max
+                )
+            )
 
     return {
         "theta": np.stack([r["theta"] for r in rows]).astype(np.float64),
@@ -128,135 +228,540 @@ def simulate_sobol(n_samples, n_repeats=1):
     }
 
 
-def meta_fn():
-    # Like n_obs in the linear regression example
-    # Set the number of stars to observe for this batch
-    n_stars = np.random.randint(1_000, n_stars_total)
-    c = np.zeros(n_stars_total, dtype=bool)
-    s = np.random.choice(n_stars_total, n_stars, replace=False)
-    c[s] = True
-    return dict(context=np.packbits(c))
+# ---------------------------------------------------------------------------
+# Diagnostics and plotting
+# ---------------------------------------------------------------------------
+
+_NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]
 
 
-def likelihood_fn(theta, context):
-    # theta: (4,) - single parameter vector
-
-    if not hasattr(theta, "shape"):
-        theta = np.array(theta)
-
-    # Run simulator to get planet histogram
-    planet_hist, avg_comp, std_comp, n_stars = exoplanet_sim(theta, context.flatten())
-
-    return dict(
-        x_planets=planet_hist.flatten(),
-        x_comp=avg_comp.flatten(),
-        x_comp_std=std_comp.flatten(),
-        n_stars=n_stars,
-        n_planets=int(planet_hist.sum()),
+def bhattacharyya_overlap(
+    mu_se: float, mu_sn: float, sigma_se: float, sigma_sn: float
+) -> float:
+    """Bhattacharyya coefficient between the SE and SN log-Gaussian radius distributions."""
+    mu1, mu2 = np.log10(mu_se), np.log10(mu_sn)
+    s1 = np.sqrt(np.log1p((sigma_se / mu_se) ** 2)) / np.log(10)
+    s2 = np.sqrt(np.log1p((sigma_sn / mu_sn) ** 2)) / np.log(10)
+    return float(
+        np.sqrt(2 * s1 * s2 / (s1**2 + s2**2))
+        * np.exp(-0.25 * (mu1 - mu2) ** 2 / (s1**2 + s2**2))
     )
 
 
-def get_context_bits(sim_dict):
-    # returns array of shape (batch_size, n_stars_total)
-    batch_size = sim_dict["context"].shape[0]
-    return sim_dict["context"].reshape(batch_size, int(np.ceil((n_stars_total) / 8)))
+def _bc_from_theta(theta: np.ndarray, sim: ExoplanetSimulator) -> float:
+    """Compute BC for one theta vector, filling fixed params from sim._fixed."""
+    it = iter(theta)
+    p = {
+        k: (sim._fixed[k] if sim._fixed[k] is not None else next(it))
+        for k in ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"]
+    }
+    return bhattacharyya_overlap(p["mu_se"], p["mu_sn"], p["sigma_se"], p["sigma_sn"])
 
 
-def get_context(sim_dict):
-    # returns array of shape (batch_size, n_stars_total)
-    return np.array(np.unpackbits(sim_dict["context"], count=n_stars_total), dtype=bool)
+def run_recovery(
+    workflow: Any,
+    sim: ExoplanetSimulator,
+    prior_lower: np.ndarray,
+    prior_upper: np.ndarray,
+    meta_fn: Callable,
+    n_test: int,
+    n_post: int,
+) -> tuple:
+    """Draw random thetas from the prior, simulate, collect posteriors.
+
+    Returns (true_theta, post_samples, n_planets_arr) with shapes
+    (n_test, n_params), (n_test, n_post, n_params), (n_test,).
+    """
+    n_params = len(prior_lower)
+    true_theta = np.empty((n_test, n_params))
+    post_samples = np.empty((n_test, n_post, n_params))
+    n_planets_arr = np.empty(n_test)
+
+    for i in range(n_test):
+        if i % 20 == 0:
+            print(f"  recovery {i}/{n_test}...", flush=True)
+        theta = np.random.uniform(prior_lower, prior_upper)
+        context = meta_fn()["context"]
+        planet_hist, avg_comp, std_comp, n_stars = sim(theta, context.flatten())
+
+        single = {
+            "theta": theta[np.newaxis].astype(np.float64),
+            "context": context[np.newaxis],
+            "x_planets": planet_hist.flatten()[np.newaxis].astype(np.float64),
+            "x_comp": avg_comp.flatten()[np.newaxis].astype(np.float64),
+            "x_comp_std": std_comp.flatten()[np.newaxis].astype(np.float64),
+            "n_stars": np.array([[float(n_stars)]]),
+            "n_planets": np.array([[float(planet_hist.sum())]]),
+        }
+        result = workflow.sample(conditions=single, num_samples=n_post)
+        true_theta[i] = theta
+        post_samples[i] = np.array(result["theta"]).reshape(n_post, n_params)
+        n_planets_arr[i] = float(planet_hist.sum())
+
+    return true_theta, post_samples, n_planets_arr
 
 
-def occ_dist_weighted_by_sample(theta, context, rp_bin_centers):
-    total_expected, _, _, _ = exoplanet_sim(theta, context)
-    return total_expected
+def run_diagnostics(
+    sim: ExoplanetSimulator,
+    true_theta: np.ndarray,
+    context_all: np.ndarray,
+    cfg: Dict[str, Any],
+    run_dir: str,
+    n_diag: int = 5,
+) -> None:
+    """Print SE/SN planet count table and save a radius histogram figure."""
+    rp_bin_edges = cfg["rp_bin_edges"]
+    theta_labels = cfg["theta_labels"]
+    indices = np.linspace(0, len(true_theta) - 1, n_diag, dtype=int)
+
+    width = 88
+    print(f"\n{'─'*width}", flush=True)
+    print(f"{'Diagnostics: SE/SN planet counts':^{width}}", flush=True)
+    print(f"{'─'*width}", flush=True)
+    header = (
+        f"  {'theta':30s}  {'n_true_SE':>9}  {'n_true_SN':>9}"
+        f"  {'n_obs_SE':>8}  {'n_obs_SN':>8}  {'BC':>6}"
+    )
+    print(header, flush=True)
+    print("  " + "─" * (width - 2), flush=True)
+
+    hists = []
+    theta_strs = []
+
+    for idx in indices:
+        theta = true_theta[idx]
+        planet_hist, _, _, _ = sim(theta, context_all.flatten())
+        hists.append(planet_hist)
+        label = "[" + ", ".join(f"{v:.2f}" for v in theta) + "]"
+        theta_strs.append(label)
+
+        d = sim.last_diag
+        n_true_sn = d["n_true"] - d["n_true_se"]
+        n_obs_sn = d["n_obs"] - d["n_obs_se"]
+        row = (
+            f"  {label:30s}  {d['n_true_se']:9d}  {n_true_sn:9d}"
+            f"  {d['n_obs_se']:8d}  {n_obs_sn:8d}  {_bc_from_theta(theta, sim):6.3f}"
+        )
+        print(row, flush=True)
+
+    print("  " + "─" * (width - 2), flush=True)
+
+    occ_label = f"{sim.occ_rate:.3f}" if sim.occ_rate is not None else "inferred"
+    fig, ax = plt.subplots(figsize=(7, 4))
+    for hist, label in zip(hists, theta_strs):
+        ax.stairs(hist, rp_bin_edges, label=label, lw=4, alpha=0.3)
+    ax.set_xscale("log")
+    ax.set_xlabel(r"Planet radius ($R_\oplus$)")
+    ax.set_ylabel("Observed planet count")
+    ax.set_title(
+        f"Observed radius distributions — {cfg.get('model_name', '')}  occ_rate={occ_label}"
+    )
+    ax.legend(title=", ".join(theta_labels), fontsize=7)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "diag_radius_hist.png")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
 
 
-def rad_dist_weighted_by_sample(theta, context, rp_bin_centers):
-    total_expected, _, _, _ = exoplanet_sim(theta, context)
-    return total_expected
+def plot_bc_recovery(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    sim: ExoplanetSimulator,
+    title: str,
+) -> None:
+    """True vs inferred Bhattacharyya coefficient, with 68%/95% CI from the posterior."""
+    true_bc = np.array([_bc_from_theta(t, sim) for t in true_theta])
+    bc_post = np.array(
+        [
+            [_bc_from_theta(s, sim) for s in post_samples[i]]
+            for i in range(len(true_theta))
+        ]
+    )  # (n_test, n_post)
+
+    bc_median = np.median(bc_post, axis=1)
+    lo68 = np.percentile(bc_post, 16, axis=1)
+    hi68 = np.percentile(bc_post, 84, axis=1)
+    lo95 = np.percentile(bc_post, 2.5, axis=1)
+    hi95 = np.percentile(bc_post, 97.5, axis=1)
+
+    fig, ax = plt.subplots(figsize=(5, 4.5))
+    col = _NPG[2]
+    lim_lo = min(true_bc.min(), bc_median.min())
+    lim_hi = max(true_bc.max(), bc_median.max())
+    pad = (lim_hi - lim_lo) * 0.05
+    lim = (lim_lo - pad, lim_hi + pad)
+
+    ax.errorbar(
+        true_bc,
+        bc_median,
+        yerr=[bc_median - lo95, hi95 - bc_median],
+        fmt="none",
+        ecolor=col,
+        alpha=0.25,
+        elinewidth=1.0,
+        capsize=0,
+    )
+    ax.errorbar(
+        true_bc,
+        bc_median,
+        yerr=[bc_median - lo68, hi68 - bc_median],
+        fmt="none",
+        ecolor=col,
+        alpha=0.65,
+        elinewidth=2.5,
+        capsize=0,
+    )
+    ax.scatter(true_bc, bc_median, color=col, s=18, zorder=3)
+    ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7)
+    ax.set_xlim(*lim)
+    ax.set_ylim(*lim)
+    ax.set_xlabel("True BC")
+    ax.set_ylabel("Inferred BC")
+    ax.set_title("Bhattacharyya coefficient")
+    ax.set_aspect("equal")
+
+    fig.suptitle(title, fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "bc_recovery.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
 
 
-def plot_posterior_estimates(fig, ax, post_draws, theta, samps, i):
-    theta_labels = ["mu_se", "mu_sn", "sigma_se", "sigma_sn"]
-    var = 0
-    for j in range(nrows):
-        for k in range(ncols):
-            ax[j, k].hist(post_draws[:, var], bins=20, histtype="step", color=f"C{i}")
-            ax[j, k].axvline(x=theta[var], linestyle="-", color=f"C{i}", alpha=0.5)
-            ax[j, k].axvline(
-                x=samps["theta"]["mean"][i][0][var], linestyle=":", color=f"C{i}"
+def plot_recovery(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """True vs posterior-median scatter with 68% and 95% CI error bars."""
+    n_params = post_samples.shape[2]
+    post_median = np.median(post_samples, axis=1)
+    lo68 = np.percentile(post_samples, 16, axis=1)
+    hi68 = np.percentile(post_samples, 84, axis=1)
+    lo95 = np.percentile(post_samples, 2.5, axis=1)
+    hi95 = np.percentile(post_samples, 97.5, axis=1)
+
+    fig, axes = plt.subplots(1, n_params, figsize=(5 * n_params, 4.5), squeeze=False)
+    for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
+        col = _NPG[k % len(_NPG)]
+        lo = true_theta[:, k].min()
+        hi = true_theta[:, k].max()
+        pad = (hi - lo) * 0.05
+        lim = (lo - pad, hi + pad)
+        ax.errorbar(
+            true_theta[:, k],
+            post_median[:, k],
+            yerr=[post_median[:, k] - lo95[:, k], hi95[:, k] - post_median[:, k]],
+            fmt="none",
+            ecolor=col,
+            alpha=0.25,
+            elinewidth=1.0,
+            capsize=0,
+        )
+        ax.errorbar(
+            true_theta[:, k],
+            post_median[:, k],
+            yerr=[post_median[:, k] - lo68[:, k], hi68[:, k] - post_median[:, k]],
+            fmt="none",
+            ecolor=col,
+            alpha=0.65,
+            elinewidth=2.5,
+            capsize=0,
+        )
+        ax.scatter(true_theta[:, k], post_median[:, k], color=col, s=18, zorder=3)
+        ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7)
+        ax.set_xlim(*lim)
+        ax.set_ylim(*lim)
+        ax.set_xlabel(f"True {label}")
+        ax.set_ylabel(f"Inferred {label}")
+        ax.set_aspect("equal")
+        ax.set_title(label)
+
+    fig.suptitle(title, fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "recovery.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_sbc_ranks(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Rank histograms — should be flat if the posterior is well-calibrated."""
+    n_test, n_post, n_params = post_samples.shape
+    ranks = np.sum(post_samples < true_theta[:, np.newaxis, :], axis=1)
+
+    n_bins = min(20, n_test // 5)
+    expected = n_test / n_bins
+    rng = np.random.default_rng(0)
+    lo = np.percentile(rng.binomial(n_test, 1 / n_bins, (5000, n_bins)), 0.5, axis=0)
+    hi = np.percentile(rng.binomial(n_test, 1 / n_bins, (5000, n_bins)), 99.5, axis=0)
+
+    fig, axes = plt.subplots(1, n_params, figsize=(5 * n_params, 4), squeeze=False)
+    for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
+        ax.hist(
+            ranks[:, k],
+            bins=n_bins,
+            range=(0, n_post),
+            color=_NPG[k % len(_NPG)],
+            alpha=0.85,
+            edgecolor="none",
+        )
+        ax.axhline(expected, color="#333333", lw=1.2, ls="--", alpha=0.7)
+        ax.axhspan(lo[0], hi[0], color="#cccccc", alpha=0.4)
+        ax.set_xlabel(f"Rank of true {label}")
+        ax.set_title(label)
+        if k == 0:
+            ax.set_ylabel("Count")
+
+    fig.suptitle(f"SBC ranks — {title}", fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "sbc_ranks.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_sbc_ecdf(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Rank ECDFs — should follow the diagonal if the posterior is well-calibrated."""
+    n_test, n_post, n_params = post_samples.shape
+    ranks = np.sum(post_samples < true_theta[:, np.newaxis, :], axis=1)
+    x_uniform = np.linspace(0, 1, 200)
+
+    rng = np.random.default_rng(0)
+    sim_counts = rng.binomial(n_test, x_uniform[np.newaxis, :], (5000, len(x_uniform)))
+    ci_lo = np.percentile(sim_counts / n_test, 0.5, axis=0)
+    ci_hi = np.percentile(sim_counts / n_test, 99.5, axis=0)
+
+    fig, axes = plt.subplots(1, n_params, figsize=(5 * n_params, 4), squeeze=False)
+    for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
+        r_norm = np.sort(ranks[:, k] / n_post)
+        ecdf_y = np.arange(1, n_test + 1) / n_test
+        ax.fill_between(x_uniform, ci_lo, ci_hi, color="#cccccc", alpha=0.4)
+        ax.plot(r_norm, ecdf_y, color=_NPG[k % len(_NPG)], lw=1.8)
+        ax.plot(x_uniform, x_uniform, color="#333333", lw=1.2, ls="--", alpha=0.7)
+        ax.set_xlabel(f"Normalised rank — {label}")
+        ax.set_title(label)
+        if k == 0:
+            ax.set_ylabel("Cumulative fraction")
+
+    fig.suptitle(f"SBC ECDF — {title}", fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "sbc_ecdf.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_pairs(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+    n_cases: int = 4,
+) -> None:
+    """Corner plots for representative test cases; histogram grid for 1-param models."""
+    n_test, n_post, n_params = post_samples.shape
+    indices = np.linspace(0, n_test - 1, n_cases, dtype=int)
+
+    if n_params == 1:
+        ncols = 2
+        nrows = (n_cases + 1) // 2
+        fig, axes = plt.subplots(nrows, ncols, figsize=(8, 3.5 * nrows), squeeze=False)
+        for i, idx in enumerate(indices):
+            ax = axes[i // ncols, i % ncols]
+            samps = post_samples[idx, :, 0]
+            ax.hist(samps, bins=30, color=_NPG[0], alpha=0.8, edgecolor="none")
+            ax.axvline(
+                true_theta[idx, 0], color="#333333", lw=1.5, ls="--", label="True"
             )
-            ax[j, k].set_title(theta_labels[var], fontsize=12)
-            var += 1
+            ax.axvline(np.median(samps), color=_NPG[1], lw=1.5, ls="-", label="Median")
+            ax.set_xlabel(param_labels[0])
+            ax.set_ylabel("Count")
+            ax.set_title(f"Test case {idx}")
+            if i == 0:
+                ax.legend(frameon=False, fontsize=9)
+        fig.suptitle(f"Posterior — {title}", fontsize=9, y=1.01)
+        fig.tight_layout()
+        path = os.path.join(run_dir, "pairs_00.png")
+        fig.savefig(path, bbox_inches="tight", dpi=150)
+        plt.close(fig)
+        print(f"Saved {path}", flush=True)
+        return
 
-    return fig, ax
+    for i, idx in enumerate(indices):
+        fig = corner.corner(
+            post_samples[idx],
+            labels=param_labels,
+            truths=true_theta[idx],
+            truth_color="#E64B35",
+            show_titles=True,
+            title_kwargs={"fontsize": 10},
+            label_kwargs={"fontsize": 10},
+            quantiles=[0.16, 0.5, 0.84],
+        )
+        fig.suptitle(f"{title}\ntest case {idx}", fontsize=9, y=1.01)
+        path = os.path.join(run_dir, f"pairs_{i:02d}.png")
+        fig.savefig(path, bbox_inches="tight", dpi=150)
+        plt.close(fig)
+        print(f"Saved {path}", flush=True)
 
 
-def perform_inference(test_sims, workflow, n_samples):
-
-    n_obs = test_sims["theta"].shape[0]
-    n_params = test_sims["theta"].shape[1]
-    posterior_samples = np.empty((n_obs, n_samples, n_params))
-
-    for i in range(n_obs):
-        single_obs = {k: np.expand_dims(v[i], axis=0) for k, v in test_sims.items()}
-        result = workflow.sample(conditions=single_obs, num_samples=n_samples)
-        posterior_samples[i, :, :] = result["theta"]
-
-    return posterior_samples
-
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
+    stellar_fname = sys.argv[1]
+    comp_fname = sys.argv[2]
+    f_pre = sys.argv[3]
+    model_name = sys.argv[4]
+    epochs = int(sys.argv[5]) if len(sys.argv) > 5 else 300
+    batch = int(sys.argv[6]) if len(sys.argv) > 6 else 4096
 
-    print("STELLAR CATALOG: %s" % stellar_fname)
-    print("COMPLETENESS FILE: %s" % comp_fname)
-    print("RUN DIRECTORY: %s" % run_dir)
-    print("COUPLING FLOW DEPTH: %d" % cf_depth)
-    print("OUTPUT DIMENSION: %d" % o_dim)
-    print("MAX TRAINING EPOCHS: %d" % epochs)
-    print("TRAINING BATCH SIZE: %d" % batch)
+    # ------------------------------------------------------------------
+    # Model configurations
+    # Parameter order in theta follows _PARAM_NAMES in exoplanet_simulator:
+    #   w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate  (non-fixed only)
+    #
+    # n_stars_min / n_stars_max define the log-uniform training range.
+    # fixed_occ_rate for gap/sandbox should be set to the expected rate
+    # for your target sample (default 1.0 planet per star).
+    # ------------------------------------------------------------------
+    MODELS: Dict[str, Any] = {
+        "gap": {
+            "prior_lower": np.array([0.05]),
+            "prior_upper": np.array([0.95]),
+            "theta_labels": ["w0"],
+            "fixed_params": {
+                "sigma_max": 0.10,
+                "fixed_mu_se": 1.3,
+                "fixed_mu_sn": 2.4,
+                "fixed_sigma_se": 0.25,
+                "fixed_sigma_sn": 0.5,
+                "fixed_occ_rate": 1.0,
+            },
+            "n_stars_min": 1_000,
+            "n_stars_max": 85_000,
+            "cf_depth": 4,
+            "output_dim": 8,
+            "summary_cls": "gap",
+            "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
+            "n_train": 65_536,
+            "n_val": 8_192,
+        },
+        "sandbox": {
+            "prior_lower": np.array([0.8, 1.8]),
+            "prior_upper": np.array([1.8, 3.5]),
+            "theta_labels": ["mu_se", "mu_sn"],
+            "fixed_params": {
+                "sigma_max": 0.10,
+                "fixed_w0": 0.5,
+                "fixed_sigma_se": 0.25,
+                "fixed_sigma_sn": 0.5,
+                "fixed_occ_rate": 1.0,
+            },
+            "n_stars_min": 1_000,
+            "n_stars_max": 85_000,
+            "cf_depth": 4,
+            "output_dim": 16,
+            "summary_cls": "dense",
+            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+            "n_train": 65_536,
+            "n_val": 8_192,
+        },
+        "main": {
+            "prior_lower": np.array([0.05, 0.8, 1.8, 0.05, 0.05, 0.1]),
+            "prior_upper": np.array([0.95, 1.8, 3.5, 0.75, 0.75, 2.5]),
+            "theta_labels": [
+                "w0",
+                "mu_se",
+                "mu_sn",
+                "sigma_se",
+                "sigma_sn",
+                "occ_rate",
+            ],
+            "fixed_params": {},
+            "n_stars_min": 10_000,
+            "n_stars_max": None,  # set to n_stars_total below
+            "cf_depth": 16,
+            "output_dim": 32,
+            "summary_cls": "dense",
+            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
+            "n_train": 262_144,
+            "n_val": 16_384,
+        },
+    }
+
+    if model_name not in MODELS:
+        raise ValueError(f"Unknown model '{model_name}'. Choose from: {list(MODELS)}")
+
+    cfg = MODELS[model_name]
+    cf_depth = cfg["cf_depth"]
+    o_dim = cfg["output_dim"]
+    f_out = f"{f_pre}_{model_name}_{cf_depth}_{o_dim}_{epochs}"
+    run_dir = os.path.join("runs", f_out)
+
+    print(f"STELLAR CATALOG:     {stellar_fname}")
+    print(f"COMPLETENESS FILE:   {comp_fname}")
+    print(f"MODEL:               {model_name}")
+    print(f"RUN DIRECTORY:       {run_dir}")
+    print(f"COUPLING FLOW DEPTH: {cf_depth}")
+    print(f"OUTPUT DIMENSION:    {o_dim}")
+    print(f"MAX EPOCHS:          {epochs}")
+    print(f"BATCH SIZE:          {batch}")
+    print(f"N_TRAIN:             {cfg['n_train']}")
+    print(f"N_VAL:               {cfg['n_val']}")
 
     os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
     os.makedirs(os.path.join(run_dir, "tb"), exist_ok=True)
 
-    N_STARS_TOTAL = total_stellar(stellar_fname)
-
+    # ------------------------------------------------------------------
+    # Load data
+    # ------------------------------------------------------------------
+    n_stars_total = load_stars(stellar_fname)
     completeness, c_pers, c_radii = load_completeness(comp_fname)
+    print(f"N_STARS_TOTAL:     {n_stars_total}", flush=True)
 
-    rp_min, rp_max = 1.0, 4.0
-    rp_n_bins = 16
-    rp_bin_edges = np.geomspace(rp_min, rp_max, rp_n_bins + 1)
-    rp_bin_c = 0.5 * (rp_bin_edges[1:] + rp_bin_edges[:-1])
+    if cfg["n_stars_max"] is None:
+        cfg["n_stars_max"] = n_stars_total
 
-    ########################################################################
+    # ------------------------------------------------------------------
+    # Build simulator and BayesFlow functions
+    # ------------------------------------------------------------------
+    rp_bin_edges = cfg["rp_bin_edges"]
 
-    exoplanet_sim = ExoplanetSimulator(
+    sim = ExoplanetSimulator(
         n_stars_total,
         completeness,
         c_radii,
         c_pers,
         rp_bin_edges,
-        fixed_w0=0.5,
-        fixed_occ_rate=25.0,
+        **cfg["fixed_params"],
     )
+
+    prior_fn = make_prior_fn(cfg["prior_lower"], cfg["prior_upper"])
+    meta_fn = make_meta_fn(n_stars_total, cfg["n_stars_min"], cfg["n_stars_max"])
+    likelihood_fn = make_likelihood_fn(sim)
 
     simulator = bf.make_simulator([prior_fn, meta_fn, likelihood_fn])
     print("CREATED SIMULATOR.", flush=True)
-
-    # Test it
-    sim_draws = simulator.sample(10)
-    print(
-        sim_draws.keys()
-    )  # Should have ['theta', 'context', 'x_planets', 'x_comp', 'x_comp_std', 'n_stars']
-    print(sim_draws["theta"].shape)  # (10, 4)
-    print(sim_draws["x_comp"].shape)  # (10, c_pers*c_radii)
-    print(sim_draws["x_comp_std"].shape)  # (10, c_pers*c_radii)
-    print(sim_draws["x_planets"].shape)  # (10, n_rp) - planet hist
-    print(sim_draws["context"].shape)  # (10, n_total_stars//8)
-    print(sim_draws["n_stars"].shape)  # (10, 1)
-
-    ########################################################################
 
     adapter = (
         bf.adapters.Adapter()
@@ -270,26 +775,19 @@ if __name__ == "__main__":
 
     planet_shape = len(rp_bin_edges) - 1
     comp_shape = (len(c_pers), len(c_radii))
-
-    summary_net = SummaryEncoderDense(
+    summary_kwargs = dict(
         planet_rad_bins=rp_bin_edges,
         comp_rad_bins=c_radii,
         planet_shape=planet_shape,
         comp_shape=comp_shape,
         output_dim=o_dim,
     )
-    print("BUILT SUMMARY NETWORK. CONFIG:")
-    print(summary_net.get_config())
+    if cfg["summary_cls"] == "gap":
+        summary_net = SummaryEncoderGap(**summary_kwargs)
+    else:
+        summary_net = SummaryEncoderDense(**summary_kwargs)
 
-    inference_net = bf.networks.CouplingFlow(
-        # num_params=sim_draws["theta"].shape[1],
-        depth=cf_depth,
-        transform="affine",
-        # subnet_kwargs={'widths':[cf_width],
-        # 		}
-    )
-    print("BUILT INFERENCE NETWORK. CONFIG:")
-    print(inference_net.get_config())
+    inference_net = bf.networks.CouplingFlow(depth=cf_depth, transform="affine")
 
     workflow = bf.BasicWorkflow(
         simulator=simulator,
@@ -299,119 +797,147 @@ if __name__ == "__main__":
         standardize="inference_variables",
         checkpoint_filepath=os.path.join(run_dir, "checkpoints", "model.keras"),
     )
-
     print("CREATED WORKFLOW.", flush=True)
 
-    # if initial_epoch > 0:
-    #     resume_run = (
-    #         f_pre + "_" + str(cf_depth) + "_" + str(o_dim) + "_" + str(initial_epoch)
-    #     )
-    #     resume_path = os.path.join("runs", resume_run, "model.keras")
-    #     print(f"RESUMING FROM {resume_path} AT EPOCH {initial_epoch}", flush=True)
-    #     workflow.approximator = keras.saving.load_model(resume_path)
-    #     workflow.optimizer = (
-    #         workflow.approximator.optimizer
-    #     )  # prevent LR schedule reset
+    # ------------------------------------------------------------------
+    # Training data (load pkl if exists, else generate and save)
+    # ------------------------------------------------------------------
+    train_pkl = f"training_{model_name}.pkl"
+    val_pkl = f"validation_{model_name}.pkl"
 
-    ########################################################################
-
-    if not os.path.exists("training.pkl"):
-        print("SIMULATING TRAINING DATA (Sobol)...", flush=True)
-        training_data = simulate_sobol(n_samples=262_144, n_repeats=2)
-        with open("training.pkl", "wb") as fw:
-            pickle.dump(training_data, fw)
-        print("SAVED TRAINING DATA", flush=True)
+    if os.path.exists(train_pkl):
+        print(f"Loading training data from {train_pkl}...", flush=True)
+        with open(train_pkl, "rb") as f:
+            training_data = pickle.load(f)
     else:
-        with open("training.pkl", "rb") as fr:
-            training_data = pickle.load(fr)
-        print("LOADED TRAINING DATA", flush=True)
+        print(f"Simulating training data ({cfg['n_train']} unique × 2)...", flush=True)
+        training_data = simulate_sobol(
+            cfg["prior_lower"],
+            cfg["prior_upper"],
+            sim,
+            cfg["n_stars_min"],
+            cfg["n_stars_max"],
+            n_samples=cfg["n_train"] // 2,
+            n_repeats=2,
+            n_cpus=num_cpus,
+        )
+        with open(train_pkl, "wb") as f:  # type: ignore[assignment]
+            pickle.dump(training_data, f)
+        print(f"Saved {train_pkl}", flush=True)
 
-    if not os.path.exists("validation.pkl"):
-        print("SIMULATING VALIDATION DATA (Sobol)...", flush=True)
-        validation_data = simulate_sobol(n_samples=16_384, n_repeats=1)
-        with open("validation.pkl", "wb") as fw:
-            pickle.dump(validation_data, fw)
-        print("SAVED VALIDATION DATA", flush=True)
+    if os.path.exists(val_pkl):
+        print(f"Loading validation data from {val_pkl}...", flush=True)
+        with open(val_pkl, "rb") as f:
+            validation_data = pickle.load(f)
     else:
-        with open("validation.pkl", "rb") as fr:
-            validation_data = pickle.load(fr)
-        print("LOADED VALIDATION DATA", flush=True)
+        print(f"Simulating validation data ({cfg['n_val']})...", flush=True)
+        validation_data = simulate_sobol(
+            cfg["prior_lower"],
+            cfg["prior_upper"],
+            sim,
+            cfg["n_stars_min"],
+            cfg["n_stars_max"],
+            n_samples=cfg["n_val"],
+            n_repeats=1,
+            n_cpus=num_cpus,
+        )
+        with open(val_pkl, "wb") as f:  # type: ignore[assignment]
+            pickle.dump(validation_data, f)
+        print(f"Saved {val_pkl}", flush=True)
 
-    ########################################################################
-
+    # ------------------------------------------------------------------
+    # Training
+    # ------------------------------------------------------------------
     print("****** TRAINING ******", flush=True)
 
     log_dir = os.path.join(
         run_dir, "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     )
-
-    tensorboard_callback = keras.callbacks.TensorBoard(
-        log_dir=log_dir, histogram_freq=1, write_graph=True, update_freq="epoch"
-    )
-
-    callback = keras.callbacks.EarlyStopping(
-        monitor="val_loss", patience=50, min_delta=0.0001, restore_best_weights=True
-    )
+    callbacks = [
+        keras.callbacks.TensorBoard(
+            log_dir=log_dir, histogram_freq=1, update_freq="epoch"
+        ),
+        keras.callbacks.EarlyStopping(
+            monitor="val_loss", patience=50, min_delta=0.0001, restore_best_weights=True
+        ),
+    ]
 
     history = workflow.fit_offline(
         data=training_data,
-        # initial_epoch=initial_epoch,
         epochs=epochs,
-        # keep_optimizer=initial_epoch > 0,
         batch_size=batch,
         shuffle=True,
         validation_data=validation_data,
         validation_steps=100,
         validation_freq=2,
-        callbacks=[tensorboard_callback, callback],
+        callbacks=callbacks,
         verbose=2,
     )
 
     print("****** COMPLETED TRAINING ******", flush=True)
-
     workflow.approximator.save(os.path.join(run_dir, "model.keras"))
-    print(workflow.approximator.summary())
-
     print("****** SAVED MODEL ******", flush=True)
 
-    ########################################################################
-
-    num_training_steps = len(history.history["loss"])
-    num_val_steps = len(history.history["val_loss"])
-
-    plt.figure(figsize=(12, 5))
-    plt.plot(history.history["loss"], label="Training", linewidth=2)
-    plt.plot(
-        np.linspace(0, num_training_steps, num=num_val_steps),
+    # ------------------------------------------------------------------
+    # Loss curve
+    # ------------------------------------------------------------------
+    n_train_steps = len(history.history["loss"])
+    n_val_steps = len(history.history["val_loss"])
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.plot(history.history["loss"], label="Training")
+    ax.plot(
+        np.linspace(0, n_train_steps, num=n_val_steps),
         history.history["val_loss"],
         label="Validation",
-        linewidth=2,
+    )
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Loss")
+    ax.set_title(f_out)
+    ax.legend()
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(os.path.join(run_dir, "loss.png"))
+    plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Recovery + diagnostics
+    # ------------------------------------------------------------------
+    print("****** RUNNING RECOVERY ******", flush=True)
+
+    # Fixed context using all stars — used for the radius histogram diagnostic
+    context_all = np.packbits(np.ones(n_stars_total, dtype=bool))
+
+    n_recovery = 200
+    n_post = 1000
+
+    true_theta, post_samples, n_planets_arr = run_recovery(
+        workflow,
+        sim,
+        cfg["prior_lower"],
+        cfg["prior_upper"],
+        meta_fn,
+        n_recovery,
+        n_post,
     )
 
-    plt.xlabel("Epoch")
-    plt.ylabel("Loss")
-    plt.title("Training Loss Comparison")
-    plt.legend()
-    plt.grid(alpha=0.3)
-    plt.title(f_out)
-    plt.tight_layout()
-    plt.savefig(os.path.join(run_dir, "loss.png"))
+    np.savez(
+        os.path.join(run_dir, "recovery_data.npz"),
+        true_theta=true_theta,
+        post_samples=post_samples,
+        n_planets=n_planets_arr,
+    )
+    print("Saved recovery_data.npz", flush=True)
 
-    ########################################################################
+    occ_label = f"{sim.occ_rate:.3f}" if sim.occ_rate is not None else "inferred"
+    title = (
+        f"{f_out}  occ_rate={occ_label}  "
+        f"mean n_planets={np.mean(n_planets_arr):.0f}"
+    )
 
-    test = simulator.sample(10)
-    posterior_samples = perform_inference(test, workflow, 1000)
-    samps = workflow.estimate(conditions=test, num_samples=1_000)
-
-    nrows = 2
-    ncols = 2
-    fig, ax = plt.subplots(nrows, ncols, figsize=(12, 7), sharey=True)
-    for i in range(10):
-        _, _ = plot_posterior_estimates(
-            fig, ax, posterior_samples[i], get_theta(test)[i], samps, i
-        )
-    plt.suptitle(f_out)
-    plt.tight_layout()
-    plt.savefig(os.path.join(run_dir, "post_dists.png"))
-
-    ########################################################################
+    cfg["model_name"] = model_name
+    run_diagnostics(sim, true_theta, context_all, cfg, run_dir)
+    plot_recovery(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
+    plot_bc_recovery(run_dir, true_theta, post_samples, sim, title)
+    plot_sbc_ranks(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
+    plot_sbc_ecdf(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
+    plot_pairs(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
