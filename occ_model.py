@@ -269,13 +269,14 @@ def run_recovery(
 ) -> tuple:
     """Draw random thetas from the prior, simulate, collect posteriors.
 
-    Returns (true_theta, post_samples, n_planets_arr) with shapes
-    (n_test, n_params), (n_test, n_post, n_params), (n_test,).
+    Returns (true_theta, post_samples, n_planets_arr, n_stars_arr) with shapes
+    (n_test, n_params), (n_test, n_post, n_params), (n_test,), (n_test,).
     """
     n_params = len(prior_lower)
     true_theta = np.empty((n_test, n_params))
     post_samples = np.empty((n_test, n_post, n_params))
     n_planets_arr = np.empty(n_test)
+    n_stars_arr = np.empty(n_test)
 
     for i in range(n_test):
         if i % 20 == 0:
@@ -297,8 +298,9 @@ def run_recovery(
         true_theta[i] = theta
         post_samples[i] = np.array(result["theta"]).reshape(n_post, n_params)
         n_planets_arr[i] = float(planet_hist.sum())
+        n_stars_arr[i] = float(n_stars)
 
-    return true_theta, post_samples, n_planets_arr
+    return true_theta, post_samples, n_planets_arr, n_stars_arr
 
 
 def run_diagnostics(
@@ -360,6 +362,56 @@ def run_diagnostics(
     fig.tight_layout()
     path = os.path.join(run_dir, "diag_radius_hist.png")
     fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_nstars_nplanets(
+    run_dir: str,
+    n_stars_arr: np.ndarray,
+    n_planets_arr: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Scatter of n_stars vs n_planets, coloured by posterior 68% CI width."""
+    n_params = post_samples.shape[2]
+    ci_widths = np.percentile(post_samples, 84, axis=1) - np.percentile(
+        post_samples, 16, axis=1
+    )  # (n_test, n_params)
+
+    ncols = n_params
+    fig, axes = plt.subplots(
+        1, ncols + 1, figsize=(5 * (ncols + 1), 4.5), squeeze=False
+    )
+
+    # Left panel: n_stars vs n_planets, no colouring
+    ax = axes[0, 0]
+    ax.scatter(n_stars_arr, n_planets_arr, color=_NPG[0], s=18, alpha=0.7)
+    ax.set_xlabel("N stars")
+    ax.set_ylabel("N observed planets")
+    ax.set_title("Stars vs planets per test sim")
+
+    # One panel per parameter: same scatter coloured by CI width
+    for k, label in enumerate(param_labels):
+        ax = axes[0, k + 1]
+        sc = ax.scatter(
+            n_stars_arr,
+            n_planets_arr,
+            c=ci_widths[:, k],
+            cmap="viridis_r",
+            s=18,
+            alpha=0.9,
+        )
+        plt.colorbar(sc, ax=ax, label=f"68% CI width ({label})")
+        ax.set_xlabel("N stars")
+        ax.set_ylabel("N observed planets")
+        ax.set_title(f"CI width — {label}")
+
+    fig.suptitle(title, fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "nstars_nplanets.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
     plt.close(fig)
     print(f"Saved {path}", flush=True)
 
@@ -910,7 +962,7 @@ if __name__ == "__main__":
     n_recovery = 200
     n_post = 1000
 
-    true_theta, post_samples, n_planets_arr = run_recovery(
+    true_theta, post_samples, n_planets_arr, n_stars_arr = run_recovery(
         workflow,
         sim,
         cfg["prior_lower"],
@@ -925,17 +977,22 @@ if __name__ == "__main__":
         true_theta=true_theta,
         post_samples=post_samples,
         n_planets=n_planets_arr,
+        n_stars=n_stars_arr,
     )
     print("Saved recovery_data.npz", flush=True)
 
     occ_label = f"{sim.occ_rate:.3f}" if sim.occ_rate is not None else "inferred"
     title = (
         f"{f_out}  occ_rate={occ_label}  "
-        f"mean n_planets={np.mean(n_planets_arr):.0f}"
+        f"n_planets=[{int(n_planets_arr.min())}, {int(n_planets_arr.max())}]  "
+        f"median={int(np.median(n_planets_arr))}"
     )
 
     cfg["model_name"] = model_name
     run_diagnostics(sim, true_theta, context_all, cfg, run_dir)
+    plot_nstars_nplanets(
+        run_dir, n_stars_arr, n_planets_arr, post_samples, cfg["theta_labels"], title
+    )
     plot_recovery(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
     plot_bc_recovery(run_dir, true_theta, post_samples, sim, title)
     plot_sbc_ranks(run_dir, true_theta, post_samples, cfg["theta_labels"], title)
