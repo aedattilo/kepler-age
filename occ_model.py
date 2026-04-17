@@ -19,6 +19,7 @@ Output:
         model.keras   checkpoints/   tb/   loss.png   post_dists.png
 """
 
+import json
 import os
 import sys
 import pickle
@@ -698,41 +699,39 @@ if __name__ == "__main__":
     # ------------------------------------------------------------------
     MODELS: Dict[str, Any] = {
         "gap": {
-            "prior_lower": np.array([0.05]),
-            "prior_upper": np.array([0.95]),
-            "theta_labels": ["w0"],
+            "prior_lower": np.array([0.05, 0.1]),
+            "prior_upper": np.array([0.95, 2.5]),
+            "theta_labels": ["w0", "occ_rate"],
             "fixed_params": {
                 "sigma_max": 0.10,
                 "fixed_mu_se": 1.3,
                 "fixed_mu_sn": 2.4,
                 "fixed_sigma_se": 0.25,
                 "fixed_sigma_sn": 0.5,
-                "fixed_occ_rate": 1.0,
             },
             "n_stars_min": 1_000,
             "n_stars_max": 85_000,
             "cf_depth": 4,
-            "output_dim": 8,
+            "output_dim": 16,
             "summary_cls": "gap",
             "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
             "n_train": 131_072,
             "n_val": 16_384,
         },
         "sandbox": {
-            "prior_lower": np.array([0.8, 1.8]),
-            "prior_upper": np.array([1.8, 3.5]),
-            "theta_labels": ["mu_se", "mu_sn"],
+            "prior_lower": np.array([0.8, 1.8, 0.1]),
+            "prior_upper": np.array([1.8, 3.5, 2.5]),
+            "theta_labels": ["mu_se", "mu_sn", "occ_rate"],
             "fixed_params": {
                 "sigma_max": 0.10,
                 "fixed_w0": 0.5,
                 "fixed_sigma_se": 0.25,
                 "fixed_sigma_sn": 0.5,
-                "fixed_occ_rate": 1.0,
             },
             "n_stars_min": 1_000,
             "n_stars_max": 85_000,
-            "cf_depth": 4,
-            "output_dim": 16,
+            "cf_depth": 6,
+            "output_dim": 24,
             "summary_cls": "dense",
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
             "n_train": 131_072,
@@ -785,6 +784,24 @@ if __name__ == "__main__":
 
     os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
     os.makedirs(os.path.join(run_dir, "tb"), exist_ok=True)
+
+    # ------------------------------------------------------------------
+    # Save config so infer.py can reconstruct the simulator without CLI flags
+    # ------------------------------------------------------------------
+    config_to_save = {
+        "model_name": model_name,
+        "rp_bin_edges": cfg["rp_bin_edges"].tolist(),
+        "fixed_params": cfg["fixed_params"],
+        "theta_labels": cfg["theta_labels"],
+        "prior_lower": cfg["prior_lower"].tolist(),
+        "prior_upper": cfg["prior_upper"].tolist(),
+        "cf_depth": cf_depth,
+        "output_dim": o_dim,
+        "summary_cls": cfg["summary_cls"],
+    }
+    with open(os.path.join(run_dir, "config.json"), "w") as _f:
+        json.dump(config_to_save, _f, indent=2)
+    print(f"Saved config.json to {run_dir}", flush=True)
 
     # ------------------------------------------------------------------
     # Load data

@@ -2,7 +2,8 @@ SRC = exoplanet_simulator.py \
       helper_funcs.py occ_model.py \
       summary_network.py sbc.py sbc_gap.py sbc_sandbox.py \
       plot_recovery_gap.py plot_recovery_sandbox.py \
-      train_occ_rate_sweep.py plot_occ_rate_sweep.py
+      train_occ_rate_sweep.py plot_occ_rate_sweep.py \
+      infer.py
 
 .PHONY: check format lint typecheck test test-slow
 
