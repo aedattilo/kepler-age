@@ -715,8 +715,8 @@ if __name__ == "__main__":
             "output_dim": 8,
             "summary_cls": "gap",
             "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
-            "n_train": 65_536,
-            "n_val": 8_192,
+            "n_train": 131_072,
+            "n_val": 16_384,
         },
         "sandbox": {
             "prior_lower": np.array([0.8, 1.8]),
@@ -735,8 +735,8 @@ if __name__ == "__main__":
             "output_dim": 16,
             "summary_cls": "dense",
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-            "n_train": 65_536,
-            "n_val": 8_192,
+            "n_train": 131_072,
+            "n_val": 16_384,
         },
         "main": {
             "prior_lower": np.array([0.05, 0.8, 1.8, 0.05, 0.05, 0.1]),
@@ -768,7 +768,9 @@ if __name__ == "__main__":
     cf_depth = cfg["cf_depth"]
     o_dim = cfg["output_dim"]
     f_out = f"{f_pre}_{model_name}_{cf_depth}_{o_dim}_{epochs}"
-    run_dir = os.path.join("runs", f_out)
+    run_dir = os.path.expanduser(f_out)
+    # pkl files live in the parent of f_pre so different runs share them
+    pkl_dir = os.path.dirname(os.path.expanduser(f_pre)) or "."
 
     print(f"STELLAR CATALOG:     {stellar_fname}")
     print(f"COMPLETENESS FILE:   {comp_fname}")
@@ -854,8 +856,8 @@ if __name__ == "__main__":
     # ------------------------------------------------------------------
     # Training data (load pkl if exists, else generate and save)
     # ------------------------------------------------------------------
-    train_pkl = f"training_{model_name}.pkl"
-    val_pkl = f"validation_{model_name}.pkl"
+    train_pkl = os.path.join(pkl_dir, f"training_{model_name}.pkl")
+    val_pkl = os.path.join(pkl_dir, f"validation_{model_name}.pkl")
 
     if os.path.exists(train_pkl):
         print(f"Loading training data from {train_pkl}...", flush=True)
