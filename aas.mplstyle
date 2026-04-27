@@ -1,0 +1,94 @@
+# aas.mplstyle
+# Targets AASTeX two-column format.
+#   \colwidth  ≈ 3.5 in  → use figure.figsize: 3.5, 2.45
+#   \textwidth ≈ 7.1 in  → use figsize=(7.1, <height>) when spanning both columns
+#
+# Font sizes are set so labels render at ~8-9 pt in the final PDF
+# when the figure fills one column at 3.5 in.
+
+# ---------------------------------------------------------------------------
+# Figure
+# ---------------------------------------------------------------------------
+figure.figsize:        3.5, 2.45     # colwidth × golden ratio
+figure.dpi:            150           # screen display
+figure.autolayout:     False         # use tight_layout() or constrained_layout explicitly
+
+# ---------------------------------------------------------------------------
+# Fonts
+# ---------------------------------------------------------------------------
+font.family:           sans-serif
+font.size:             9
+axes.labelsize:        9
+axes.titlesize:        9
+xtick.labelsize:       8
+ytick.labelsize:       8
+legend.fontsize:       8
+legend.title_fontsize: 8
+
+# Use STIX fonts so math renders close to LaTeX appearance without
+# requiring a full TeX installation.
+mathtext.fontset:      stix
+font.serif:            STIXGeneral
+
+# ---------------------------------------------------------------------------
+# Color cycle — 5 colors
+# ---------------------------------------------------------------------------
+# teal, sage, warm sand, soft coral, hot pink
+# Note: omit leading '#' — it is the comment character in .mplstyle files
+axes.prop_cycle: cycler('color', ['3FB8AF', '7FC7AF', 'DAD8A7', 'FF9E9D', 'FF3D7F'])
+
+# ---------------------------------------------------------------------------
+# Axes
+# ---------------------------------------------------------------------------
+axes.linewidth:        0.8
+axes.spines.top:       True
+axes.spines.right:     True
+axes.grid:             False
+axes.formatter.use_mathtext: True
+axes.formatter.limits: -3, 4     # switch to sci notation outside 10^-3 – 10^4
+
+# ---------------------------------------------------------------------------
+# Ticks — inward, mirrored on all four sides
+# ---------------------------------------------------------------------------
+xtick.direction:       in
+ytick.direction:       in
+xtick.top:             True
+ytick.right:           True
+xtick.major.size:      4.0
+ytick.major.size:      4.0
+xtick.minor.size:      2.5
+ytick.minor.size:      2.5
+xtick.major.width:     0.8
+ytick.major.width:     0.8
+xtick.minor.width:     0.6
+ytick.minor.width:     0.6
+xtick.minor.visible:   True
+ytick.minor.visible:   True
+
+# ---------------------------------------------------------------------------
+# Lines and markers
+# ---------------------------------------------------------------------------
+lines.linewidth:       1.2
+lines.markersize:      4.0
+patch.linewidth:       0.8
+
+# ---------------------------------------------------------------------------
+# Legend
+# ---------------------------------------------------------------------------
+legend.frameon:        False
+legend.handlelength:   1.5
+legend.handletextpad:  0.4
+legend.borderpad:      0.3
+legend.labelspacing:   0.3
+
+# ---------------------------------------------------------------------------
+# Error bars
+# ---------------------------------------------------------------------------
+errorbar.capsize:      2.5
+
+# ---------------------------------------------------------------------------
+# Saving
+# ---------------------------------------------------------------------------
+savefig.dpi:           300
+savefig.bbox:          tight
+savefig.pad_inches:    0.02

@@ -122,6 +122,7 @@ def load_completeness(comp_fname: str):
     hdr = hdulist[0].header
     c_pers = np.geomspace(hdr["MINPER"], hdr["MAXPER"], hdr["NPER"])
     c_radii = np.geomspace(hdr["MINRP"], hdr["MAXRP"], hdr["NRP"])
+    # probtot[probtot < 1e-6] = 1e-6
     return probtot, c_pers, c_radii
 
 
@@ -752,11 +753,11 @@ if __name__ == "__main__":
             "n_stars_min": 10_000,
             "n_stars_max": None,  # set to n_stars_total below
             "cf_depth": 16,
-            "output_dim": 32,
+            "output_dim": 64,
             "summary_cls": "dense",
             "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-            "n_train": 262_144,
-            "n_val": 16_384,
+            "n_train": 524288,
+            "n_val": 32768,
         },
     }
 

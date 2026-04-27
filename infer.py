@@ -88,6 +88,7 @@ def load_completeness(comp_fname: str):
     hdr = hdulist[0].header
     c_pers = np.geomspace(hdr["MINPER"], hdr["MAXPER"], hdr["NPER"])
     c_radii = np.geomspace(hdr["MINRP"], hdr["MAXRP"], hdr["NRP"])
+    probtot[probtot < 1e-6] = 1e-6
     return probtot, c_pers, c_radii
 
 
@@ -271,6 +272,135 @@ def plot_ppc(
 
 
 # ---------------------------------------------------------------------------
+# Two-sample comparison plots
+# ---------------------------------------------------------------------------
+
+
+def plot_comparison_corner(
+    samples1: np.ndarray,
+    samples2: np.ndarray,
+    theta_labels: list,
+    label1: str,
+    label2: str,
+    out_path: str,
+    title: str = "",
+) -> None:
+    """Overlay two posteriors on the same corner plot."""
+    color1, color2 = _NPG[0], _NPG[2]
+    kwargs = dict(
+        labels=theta_labels,
+        label_kwargs={"fontsize": 10},
+        quantiles=[0.16, 0.5, 0.84],
+        show_titles=False,
+    )
+    if samples1.shape[1] == 1:
+        fig, ax = plt.subplots(figsize=(5, 4))
+        ax.hist(
+            samples1[:, 0],
+            bins=50,
+            color=color1,
+            alpha=0.6,
+            edgecolor="none",
+            label=label1,
+        )
+        ax.hist(
+            samples2[:, 0],
+            bins=50,
+            color=color2,
+            alpha=0.6,
+            edgecolor="none",
+            label=label2,
+        )
+        ax.set_xlabel(theta_labels[0])
+        ax.set_ylabel("Count")
+        ax.legend(frameon=False)
+        ax.set_title(title or "Posterior comparison")
+        fig.tight_layout()
+    else:
+        fig = corner.corner(samples1, color=color1, **kwargs)
+        corner.corner(samples2, color=color2, fig=fig, **kwargs)
+        # manual legend via proxy artists
+        from matplotlib.lines import Line2D
+
+        handles = [
+            Line2D([0], [0], color=color1, lw=2, label=label1),
+            Line2D([0], [0], color=color2, lw=2, label=label2),
+        ]
+        fig.legend(handles=handles, loc="upper right", frameon=False, fontsize=10)
+        if title:
+            fig.suptitle(title, fontsize=9, y=1.01)
+    fig.savefig(out_path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {out_path}")
+
+
+def plot_comparison_ppc(
+    hist1: np.ndarray,
+    hist2: np.ndarray,
+    ppc1: np.ndarray,
+    ppc2: np.ndarray,
+    rp_bin_edges: np.ndarray,
+    label1: str,
+    label2: str,
+    out_path: str,
+    title: str = "",
+) -> None:
+    """Two observed histograms + two PPC bands on one axes."""
+    color1, color2 = _NPG[0], _NPG[2]
+
+    def _step(vals):
+        x = np.concatenate(
+            [[rp_bin_edges[0]], np.repeat(rp_bin_edges[1:-1], 2), [rp_bin_edges[-1]]]
+        )
+        y = np.repeat(vals, 2)
+        return x, y
+
+    def _ppc_band(ppc_hists, color, label_prefix):
+        lo68 = np.percentile(ppc_hists, 16, axis=0)
+        hi68 = np.percentile(ppc_hists, 84, axis=0)
+        med = np.median(ppc_hists, axis=0)
+        x, _ = _step(med)
+        ax.fill_between(
+            x,
+            _step(lo68)[1],
+            _step(hi68)[1],
+            alpha=0.25,
+            color=color,
+            label=f"{label_prefix} 68% PPC",
+        )
+        ax.plot(x, _step(med)[1], color=color, lw=1.4, ls="--")
+
+    fig, ax = plt.subplots(figsize=(7, 4))
+    _ppc_band(ppc1, color1, label1)
+    _ppc_band(ppc2, color2, label2)
+    ax.step(
+        rp_bin_edges,
+        np.append(hist1, hist1[-1]),
+        where="post",
+        color=color1,
+        lw=2.0,
+        label=f"{label1} observed",
+    )
+    ax.step(
+        rp_bin_edges,
+        np.append(hist2, hist2[-1]),
+        where="post",
+        color=color2,
+        lw=2.0,
+        label=f"{label2} observed",
+    )
+    ax.set_xscale("log")
+    ax.set_xlabel(r"Planet radius ($R_\oplus$)")
+    ax.set_ylabel("Count")
+    ax.legend(frameon=False, fontsize=9)
+    ax.set_title(title or "PPC comparison")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved {out_path}")
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -299,12 +429,35 @@ def main():
     parser.add_argument("--n_post", type=int, default=2000)
     parser.add_argument("--n_ppc", type=int, default=500)
     parser.add_argument("--out_dir", default=None)
+    # --- second sample (optional) ---
+    parser.add_argument(
+        "--subsample_fname2",
+        default=None,
+        help="Second stellar subsample CSV for comparison.",
+    )
+    parser.add_argument(
+        "--planet_fname2",
+        default=None,
+        help="Planet CSV for sample 2 (default: same as planet_fname).",
+    )
+    parser.add_argument(
+        "--planet_star_id_col2",
+        default=None,
+        help="Host star ID column in planet_fname2 "
+        "(default: same as --planet_star_id_col).",
+    )
+    parser.add_argument("--label1", default="Sample 1")
+    parser.add_argument("--label2", default="Sample 2")
     args = parser.parse_args()
 
     if args.planet_star_id_col is None:
         args.planet_star_id_col = args.star_id_col
     if args.subsample_id_col is None:
         args.subsample_id_col = args.star_id_col
+    if args.planet_star_id_col2 is None:
+        args.planet_star_id_col2 = args.planet_star_id_col
+    if args.planet_fname2 is None:
+        args.planet_fname2 = args.planet_fname
     out_dir = args.out_dir or args.model_dir
     os.makedirs(out_dir, exist_ok=True)
 
@@ -555,6 +708,105 @@ def main():
         os.path.join(out_dir, "ppc.png"),
         title=title,
     )
+
+    # ------------------------------------------------------------------
+    # Optional second sample + comparison plots
+    # ------------------------------------------------------------------
+    if args.subsample_fname2 is not None:
+        print(f"\n--- Processing second sample ({args.label2}) ---", flush=True)
+
+        sub_df2 = pd.read_csv(args.subsample_fname2, low_memory=False)
+        sub_ids2 = set(sub_df2[args.subsample_id_col].astype(str))
+        stellar_df2 = master_df[
+            master_df[args.star_id_col].astype(str).isin(sub_ids2)
+        ].copy()
+        comp_sub2 = completeness[stellar_df2.index.values]
+        print(
+            f"Sample 2: {len(stellar_df2)} stars matched from {len(sub_df2)} requested"
+        )
+
+        if len(stellar_df2) == 0:
+            print("WARNING: no stars matched for sample 2 — skipping comparison.")
+        else:
+            planet_df2 = pd.read_csv(args.planet_fname2, low_memory=False)
+            planet_hist2, avg_comp2, std_comp2, n_stars2, context2 = build_observation(
+                stellar_df2,
+                planet_df2,
+                comp_sub2,
+                n_stars_total,
+                rp_bin_edges,
+                args.star_id_col,
+                args.planet_rad_col,
+                args.planet_star_id_col2,
+            )
+            n_planets2 = int(planet_hist2.sum())
+            print(f"N stars: {n_stars2}  N planets: {n_planets2}")
+            print(f"Planet histogram: {planet_hist2}")
+
+            obs2 = {
+                "theta": np.zeros((1, len(prior_lower)), dtype=np.float64),
+                "context": context2[np.newaxis],
+                "x_planets": planet_hist2.flatten()[np.newaxis].astype(np.float64),
+                "x_comp": avg_comp2.flatten()[np.newaxis].astype(np.float64),
+                "x_comp_std": std_comp2.flatten()[np.newaxis].astype(np.float64),
+                "n_stars": np.array([[float(n_stars2)]]),
+                "n_planets": np.array([[float(n_planets2)]]),
+            }
+            print(f"Sampling {args.n_post} posterior draws for sample 2...", flush=True)
+            result2 = workflow.sample(conditions=obs2, num_samples=args.n_post)
+            post_samples2 = np.array(result2["theta"]).reshape(
+                args.n_post, len(prior_lower)
+            )
+
+            print(f"\nPosterior summary ({args.label2}):")
+            print(f"  {'Parameter':15s}  {'16%':>8}  {'50%':>8}  {'84%':>8}")
+            print("  " + "-" * 45)
+            for k, label in enumerate(theta_labels):
+                lo, med, hi = np.percentile(post_samples2[:, k], [16, 50, 84])
+                print(f"  {label:15s}  {lo:8.4f}  {med:8.4f}  {hi:8.4f}")
+
+            np.savez(
+                os.path.join(out_dir, "posterior_samples_2.npz"),
+                post_samples=post_samples2,
+                theta_labels=theta_labels,
+                planet_hist=planet_hist2,
+                rp_bin_edges=rp_bin_edges,
+                n_stars=n_stars2,
+                n_planets=n_planets2,
+            )
+
+            comp_title = (
+                f"{model_name}  "
+                f"{args.label1}: n={n_stars_out} ({n_planets} planets)  "
+                f"{args.label2}: n={n_stars2} ({n_planets2} planets)"
+            )
+            plot_comparison_corner(
+                post_samples,
+                post_samples2,
+                theta_labels,
+                args.label1,
+                args.label2,
+                os.path.join(out_dir, "comparison_corner.png"),
+                title=comp_title,
+            )
+
+            # PPC for sample 2
+            c2_full = np.zeros(n_stars_total, dtype=bool)
+            c2_full[stellar_df2.index.values] = True
+            print(f"Running {args.n_ppc} PPC simulations for sample 2...", flush=True)
+            ppc_hists2 = run_ppc(post_samples2, sim, np.packbits(c2_full), args.n_ppc)
+
+            plot_comparison_ppc(
+                planet_hist,
+                planet_hist2,
+                ppc_hists,
+                ppc_hists2,
+                rp_bin_edges,
+                args.label1,
+                args.label2,
+                os.path.join(out_dir, "comparison_ppc.png"),
+                title=comp_title,
+            )
 
     print("\nDone.")
 
