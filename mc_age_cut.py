@@ -164,6 +164,9 @@ def _sample_from_posterior_cdf(age_x, age_y, rng):
     # Normalise to a proper PDF and integrate to get the CDF
     y = np.maximum(age_y, 0.0)
     cdf = np.cumsum(y)
+    if cdf[-1] == 0:
+        # Degenerate PDF (all zeros) — return midpoint of support
+        return float(0.5 * (age_x[0] + age_x[-1]))
     cdf = cdf / cdf[-1]
     # Inverse-CDF: draw a uniform and interpolate
     u = rng.uniform()

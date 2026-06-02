@@ -729,6 +729,8 @@ if __name__ == "__main__":
         "cf_depth": cf_depth,
         "output_dim": o_dim,
         "summary_cls": cfg["summary_cls"],
+        "n_stars_min": cfg["n_stars_min"],
+        "n_stars_max": cfg["n_stars_max"],
     }
     with open(os.path.join(run_dir, "config.json"), "w") as _f:
         json.dump(config_to_save, _f, indent=2)

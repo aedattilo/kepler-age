@@ -89,6 +89,7 @@ def load_model_and_sim(run_dir, completeness, c_pers, c_radii):
     theta_labels = cfg["theta_labels"]
     n_params = len(prior_lower)
     n_stars_total = completeness.shape[0]
+    n_stars_min = cfg.get("n_stars_min", 1000)
     planet_shape = len(rp_bin_edges) - 1
 
     sim = ExoplanetSimulator(
@@ -127,7 +128,7 @@ def load_model_and_sim(run_dir, completeness, c_pers, c_radii):
         return dict(theta=np.random.uniform(prior_lower, prior_upper))
 
     def _meta():
-        log_n = np.random.uniform(np.log(1000), np.log(n_stars_total))
+        log_n = np.random.uniform(np.log(n_stars_min), np.log(n_stars_total))
         n_stars = min(int(np.exp(log_n)), n_stars_total)
         c = np.zeros(n_stars_total, dtype=bool)
         c[np.random.choice(n_stars_total, n_stars, replace=False)] = True
@@ -204,7 +205,7 @@ def run_sbc(workflow, simulator, n_sbc, n_posterior, n_params, seed=42):
     n_planets : (n_sbc,)
     n_stars : (n_sbc,)
     """
-    rng = np.random.default_rng(seed)  # noqa: F841 — for future use
+    np.random.seed(seed)
     all_true = np.empty((n_sbc, n_params))
     all_post = np.empty((n_sbc, n_posterior, n_params))
     ranks = np.empty((n_sbc, n_params))

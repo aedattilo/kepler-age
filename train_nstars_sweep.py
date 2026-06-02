@@ -272,12 +272,13 @@ if __name__ == "__main__":
                 1024,
                 2 ** int(np.log2(prod_n_train * args.train_fraction)),
             )
-            n_unique = sweep_n_train // 2
+            n_reps = base_cfg["n_repeats"]
+            n_unique = sweep_n_train // n_reps
             n_val_unique = max(1024, n_unique // 8)
 
             print(
                 f"Generating training data "
-                f"({n_unique}×2={sweep_n_train}, "
+                f"({n_unique}×{n_reps}={sweep_n_train}, "
                 f"{args.train_fraction:.0%} of prod {prod_n_train})...",
                 flush=True,
             )
@@ -288,7 +289,7 @@ if __name__ == "__main__":
                 n_stars_val,
                 n_stars_val,
                 n_samples=n_unique,
-                n_repeats=2,
+                n_repeats=n_reps,
                 n_cpus=num_cpus,
             )
 
