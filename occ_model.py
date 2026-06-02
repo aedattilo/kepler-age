@@ -812,15 +812,19 @@ if __name__ == "__main__":
         with open(train_pkl, "rb") as f:
             training_data = pickle.load(f)
     else:
-        print(f"Simulating training data ({cfg['n_train']} unique × 2)...", flush=True)
+        n_repeats = cfg["n_repeats"]
+        n_unique = cfg["n_train"] // n_repeats
+        print(
+            f"Simulating training data ({n_unique} unique × {n_repeats})...", flush=True
+        )
         training_data = simulate_sobol(
             cfg["prior_lower"],
             cfg["prior_upper"],
             sim,
             cfg["n_stars_min"],
             cfg["n_stars_max"],
-            n_samples=cfg["n_train"] // 2,
-            n_repeats=2,
+            n_samples=n_unique,
+            n_repeats=n_repeats,
             n_cpus=num_cpus,
         )
         with open(train_pkl, "wb") as f:  # type: ignore[assignment]
@@ -860,7 +864,10 @@ if __name__ == "__main__":
             log_dir=log_dir, histogram_freq=1, update_freq="epoch"
         ),
         keras.callbacks.EarlyStopping(
-            monitor="val_loss", patience=50, min_delta=0.0001, restore_best_weights=True
+            monitor="val_loss",
+            patience=100,
+            min_delta=0.0001,
+            restore_best_weights=True,
         ),
     ]
 

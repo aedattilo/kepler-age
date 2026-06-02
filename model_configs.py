@@ -51,6 +51,7 @@ def _build_config(
     n_val: int,
     n_stars_min: int,
     n_stars_max: int | None,
+    n_repeats: int = 2,
 ) -> Dict[str, Any]:
     """Build a model config dict from a list of free parameter names."""
     # theta ordering: keep only free params in canonical order
@@ -78,6 +79,7 @@ def _build_config(
         "rp_bin_edges": rp_bin_edges,
         "n_train": n_train,
         "n_val": n_val,
+        "n_repeats": n_repeats,
         "n_stars_min": n_stars_min,
         "n_stars_max": n_stars_max,  # None → set to n_stars_total at runtime
     }
@@ -107,7 +109,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
         summary_cls="dense",
         rp_bin_edges=_BINS_FINE,
         n_train=131_072,
-        n_val=16_384,
+        n_val=32_768,
         n_stars_min=1_000,
         n_stars_max=91_000,
     ),
@@ -118,7 +120,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
         summary_cls="dense",
         rp_bin_edges=_BINS_FINE,
         n_train=131_072,
-        n_val=16_384,
+        n_val=32_768,
         n_stars_min=10_000,
         n_stars_max=91_000,
     ),
@@ -129,7 +131,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
         summary_cls="dense",
         rp_bin_edges=_BINS_FINE,
         n_train=262_144,
-        n_val=16_384,
+        n_val=32_768,
         n_stars_min=10_000,
         n_stars_max=91_000,
     ),
@@ -139,10 +141,11 @@ MODELS: Dict[str, Dict[str, Any]] = {
         output_dim=64,
         summary_cls="dense",
         rp_bin_edges=_BINS_FINE,
-        n_train=262_144,
-        n_val=32_768,
+        n_train=524_288,
+        n_val=65_536,
         n_stars_min=80_000,
         n_stars_max=None,
+        n_repeats=1,
     ),
 }
 
