@@ -1,26 +1,41 @@
 """
 Monte Carlo propagation of stellar age uncertainty through the inference.
 
-For each MC draw, every star's age is perturbed by its reported uncertainty
-and the sample is split into old (age > cut) and young (age < cut).
-Inference is run on both halves. The model is loaded once.
+For each MC draw, every star's age is perturbed and the sample is split into
+old (age > cut) and young (age < cut).  Inference is run on both halves.
+The model is loaded once.
+
+Two age-sampling modes
+----------------------
+1. **Posterior files** (preferred): supply --age_posterior_dir pointing to a
+   directory of per-star .npz files, each named ``{star_id}_posteriors.npz``
+   and containing arrays ``age_x`` and ``age_y`` (x-axis and unnormalised
+   density of the age posterior PDF).  Ages are drawn via inverse-CDF sampling
+   of the normalised posterior.  Stars whose posterior file is missing fall
+   back to the asymmetric Gaussian (mode 2).
+
+2. **Asymmetric Gaussian** (fallback / default): uses --age_err_upper_col and
+   --age_err_lower_col from the stellar catalog.
 
 Usage
 -----
+    # With posterior files:
     python mc_age_cut.py <stellar_fname> <comp_fname> <planet_fname> <model_dir>
-        --age_cut 1.0
+        --age_cut 4.0
+        --age_col Age
+        --age_posterior_dir /path/to/posteriors
+        --posterior_id_col KIC
+        --star_id_col KIC
+        ...
+
+    # With asymmetric Gaussian (original mode):
+    python mc_age_cut.py <stellar_fname> <comp_fname> <planet_fname> <model_dir>
+        --age_cut 4.0
         --age_col Age
         --age_err_upper_col E_Age
         --age_err_lower_col e_Age
         --star_id_col KIC
-        --planet_star_id_col kepid_x
-        --planet_rad_col corrected_prad
-        --planet_label_col koi_disposition
-        --planet_label_val PC
-        --teff_min 5000
-        --n_mc 200
-        --n_post 1000
-        --out_dir .
+        ...
 
 Outputs (all suffixed _old or _young)
 -------
@@ -70,7 +85,7 @@ _COL_YOUNG = _NPG[2]  # green
 
 
 # ---------------------------------------------------------------------------
-# Age perturbation
+# Age perturbation — asymmetric Gaussian (original mode)
 # ---------------------------------------------------------------------------
 
 
@@ -91,6 +106,128 @@ def perturb_ages(df, age_col, upper_col, lower_col, rng):
     delta = np.where(u > 0, sigma_up, sigma_lo) * np.abs(u)
     perturbed = ages + np.sign(u) * delta
     return np.maximum(perturbed, 0.0)  # ages must be non-negative
+
+
+# ---------------------------------------------------------------------------
+# Age perturbation — posterior file mode
+# ---------------------------------------------------------------------------
+
+
+def load_age_posteriors(posterior_dir, star_ids):
+    """Load per-star age posterior .npz files from *posterior_dir*.
+
+    Each file is expected to be named ``{star_id}_posteriors.npz`` and contain
+    arrays ``age_x`` and ``age_y`` (x-axis and unnormalised density of the age
+    posterior PDF).
+
+    Parameters
+    ----------
+    posterior_dir : str
+        Directory containing the per-star .npz files.
+    star_ids : sequence
+        Star IDs to look up.  Each ID is converted to a string for the filename.
+
+    Returns
+    -------
+    dict : {star_id (original type) -> (age_x, age_y)} for every file found.
+    """
+    posteriors = {}
+    n_missing = 0
+    for sid in star_ids:
+        fpath = os.path.join(posterior_dir, f"{sid}_posteriors.npz")
+        if not os.path.exists(fpath):
+            n_missing += 1
+            continue
+        d = np.load(fpath)
+        posteriors[sid] = (d["age_x"], d["age_y"])
+    n_found = len(posteriors)
+    print(
+        f"Age posteriors: loaded {n_found} files, {n_missing} missing "
+        f"(will use Gaussian fallback for missing stars)."
+    )
+    return posteriors
+
+
+def _sample_from_posterior_cdf(age_x, age_y, rng):
+    """Draw one age sample from a tabulated 1-D posterior via inverse CDF.
+
+    Parameters
+    ----------
+    age_x : 1-D array — age axis values (need not be uniformly spaced)
+    age_y : 1-D array — unnormalised density values (must be non-negative)
+    rng   : numpy Generator
+
+    Returns
+    -------
+    float — sampled age
+    """
+    # Normalise to a proper PDF and integrate to get the CDF
+    y = np.maximum(age_y, 0.0)
+    cdf = np.cumsum(y)
+    cdf = cdf / cdf[-1]
+    # Inverse-CDF: draw a uniform and interpolate
+    u = rng.uniform()
+    return float(np.interp(u, cdf, age_x))
+
+
+def perturb_ages_from_posteriors(
+    df,
+    star_id_col,
+    posteriors,
+    rng,
+    fallback_age_col=None,
+    fallback_upper_col=None,
+    fallback_lower_col=None,
+):
+    """Draw one age per star using the full posterior PDF where available.
+
+    Stars whose posterior file was not found fall back to an asymmetric
+    Gaussian draw (requires *fallback_age_col*, *fallback_upper_col*, and
+    *fallback_lower_col* to be set) or keep the nominal age if no fallback
+    columns are provided.
+
+    Parameters
+    ----------
+    df               : DataFrame — full stellar catalog
+    star_id_col      : str — column in *df* whose values match keys in *posteriors*
+    posteriors       : dict returned by :func:`load_age_posteriors`
+    rng              : numpy Generator
+    fallback_*       : column names for the Gaussian fallback (optional)
+
+    Returns
+    -------
+    numpy array of perturbed ages, length = len(df), non-negative.
+    """
+    star_ids = df[star_id_col].values
+    sampled = np.empty(len(df))
+
+    has_fallback = (
+        fallback_age_col is not None
+        and fallback_upper_col is not None
+        and fallback_lower_col is not None
+        and fallback_age_col in df.columns
+        and fallback_upper_col in df.columns
+        and fallback_lower_col in df.columns
+    )
+
+    for i, sid in enumerate(star_ids):
+        if sid in posteriors:
+            age_x, age_y = posteriors[sid]
+            sampled[i] = _sample_from_posterior_cdf(age_x, age_y, rng)
+        elif has_fallback:
+            age = float(df[fallback_age_col].iloc[i])
+            sig_up = abs(float(df[fallback_upper_col].iloc[i]))
+            sig_lo = abs(float(df[fallback_lower_col].iloc[i]))
+            u = rng.standard_normal()
+            delta = (sig_up if u > 0 else sig_lo) * abs(u)
+            sampled[i] = max(age + np.sign(u) * delta, 0.0)
+        else:
+            # No posterior and no fallback: keep nominal age
+            sampled[i] = (
+                float(df[fallback_age_col].iloc[i]) if fallback_age_col else 0.0
+            )
+
+    return np.maximum(sampled, 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -339,8 +476,36 @@ def main():
         help="Age boundary in same units as age_col.",
     )
     parser.add_argument("--age_col", default="Age")
-    parser.add_argument("--age_err_upper_col", default="E_Age")
-    parser.add_argument("--age_err_lower_col", default="e_Age")
+    parser.add_argument(
+        "--age_err_upper_col",
+        default="E_Age",
+        help="Upper age uncertainty column (Gaussian fallback).",
+    )
+    parser.add_argument(
+        "--age_err_lower_col",
+        default="e_Age",
+        help="Lower age uncertainty column (Gaussian fallback).",
+    )
+    parser.add_argument(
+        "--age_posterior_dir",
+        default=None,
+        help=(
+            "Directory of per-star age posterior .npz files named "
+            "{star_id}_posteriors.npz, each with arrays 'age_x' and 'age_y'. "
+            "When supplied, ages are drawn via inverse-CDF sampling of the "
+            "posterior PDF.  Stars without a posterior file fall back to the "
+            "asymmetric Gaussian if --age_err_upper_col / --age_err_lower_col "
+            "are present."
+        ),
+    )
+    parser.add_argument(
+        "--posterior_id_col",
+        default=None,
+        help=(
+            "Column in the stellar catalog whose values match the star IDs "
+            "used in posterior filenames (default: same as --star_id_col)."
+        ),
+    )
     parser.add_argument(
         "--teff_min",
         type=float,
@@ -368,6 +533,8 @@ def main():
 
     if args.planet_star_id_col is None:
         args.planet_star_id_col = args.star_id_col
+    if args.posterior_id_col is None:
+        args.posterior_id_col = args.star_id_col
     out_dir = args.out_dir or args.model_dir
     os.makedirs(out_dir, exist_ok=True)
     rng = np.random.default_rng(args.seed)
@@ -411,7 +578,9 @@ def main():
                 f"Available columns: {list(planet_df.columns)}"
             )
         n_before = len(planet_df)
-        planet_df = planet_df[planet_df[args.planet_label_col] == args.planet_label_val].copy()
+        planet_df = planet_df[
+            planet_df[args.planet_label_col] == args.planet_label_val
+        ].copy()
         print(
             f"Planet label filter: kept {len(planet_df)}/{n_before} rows "
             f"where {args.planet_label_col} == '{args.planet_label_val}'"
@@ -420,9 +589,27 @@ def main():
         f"Master catalog: {n_stars_total} stars  |  Completeness: {completeness.shape}"
     )
 
-    for col in [args.age_col, args.age_err_upper_col, args.age_err_lower_col]:
-        if col not in master_df.columns:
-            sys.exit(f"Column '{col}' not found in stellar catalog.")
+    if args.age_col not in master_df.columns:
+        sys.exit(f"Column '{args.age_col}' not found in stellar catalog.")
+
+    # When using posterior files, error columns are optional (used as fallback).
+    # Without posterior files, error columns are required.
+    use_posteriors = args.age_posterior_dir is not None
+    if not use_posteriors:
+        for col in [args.age_err_upper_col, args.age_err_lower_col]:
+            if col not in master_df.columns:
+                sys.exit(
+                    f"Column '{col}' not found in stellar catalog. "
+                    "Provide --age_posterior_dir or check column names."
+                )
+
+    # Load per-star age posteriors if a directory is provided
+    age_posteriors: dict = {}
+    if use_posteriors:
+        if not os.path.isdir(args.age_posterior_dir):
+            sys.exit(f"--age_posterior_dir not found: {args.age_posterior_dir}")
+        star_ids = master_df[args.posterior_id_col].values
+        age_posteriors = load_age_posteriors(args.age_posterior_dir, star_ids)
 
     if args.teff_min is not None:
         if "teff" not in master_df.columns:
@@ -569,13 +756,24 @@ def main():
     for i in range(args.n_mc):
         if i % 20 == 0:
             print(f"  draw {i}/{args.n_mc}...", flush=True)
-        perturbed = perturb_ages(
-            master_df,
-            args.age_col,
-            args.age_err_upper_col,
-            args.age_err_lower_col,
-            rng,
-        )
+        if use_posteriors:
+            perturbed = perturb_ages_from_posteriors(
+                master_df,
+                args.posterior_id_col,
+                age_posteriors,
+                rng,
+                fallback_age_col=args.age_col,
+                fallback_upper_col=args.age_err_upper_col,
+                fallback_lower_col=args.age_err_lower_col,
+            )
+        else:
+            perturbed = perturb_ages(
+                master_df,
+                args.age_col,
+                args.age_err_upper_col,
+                args.age_err_lower_col,
+                rng,
+            )
         young_df, old_df = _split(perturbed)
 
         s_old, nst_o, npl_o = _run_one(old_df)
