@@ -37,7 +37,8 @@ from scipy.stats import qmc
 # ---------------------------------------------------------------------------
 # Thread / backend configuration (must come before keras/tensorflow imports)
 # ---------------------------------------------------------------------------
-num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 10))
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 8))
+# num_cpus = 1
 
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
 os.environ["MKL_NUM_THREADS"] = str(num_cpus)
@@ -57,6 +58,7 @@ import bayesflow as bf  # noqa: E402
 from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from helper_funcs import get_theta  # noqa: E402, F401
+from model_configs import MODELS  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Parallel simulation worker (must be module-level for pickle)
@@ -376,7 +378,7 @@ def plot_nstars_nplanets(
     param_labels: list,
     title: str,
 ) -> None:
-    """Scatter of n_stars vs n_planets, coloured by posterior 68% CI width."""
+    """Scatter of n_stars vs n_planets, colored by posterior 68% CI width."""
     n_params = post_samples.shape[2]
     ci_widths = np.percentile(post_samples, 84, axis=1) - np.percentile(
         post_samples, 16, axis=1
@@ -387,14 +389,14 @@ def plot_nstars_nplanets(
         1, ncols + 1, figsize=(5 * (ncols + 1), 4.5), squeeze=False
     )
 
-    # Left panel: n_stars vs n_planets, no colouring
+    # Left panel: n_stars vs n_planets, no coloring
     ax = axes[0, 0]
     ax.scatter(n_stars_arr, n_planets_arr, color=_NPG[0], s=18, alpha=0.7)
     ax.set_xlabel("N stars")
     ax.set_ylabel("N observed planets")
     ax.set_title("Stars vs planets per test sim")
 
-    # One panel per parameter: same scatter coloured by CI width
+    # One panel per parameter: same scatter colored by CI width
     for k, label in enumerate(param_labels):
         ax = axes[0, k + 1]
         sc = ax.scatter(
@@ -688,78 +690,6 @@ if __name__ == "__main__":
     model_name = sys.argv[4]
     epochs = int(sys.argv[5]) if len(sys.argv) > 5 else 300
     batch = int(sys.argv[6]) if len(sys.argv) > 6 else 4096
-
-    # ------------------------------------------------------------------
-    # Model configurations
-    # Parameter order in theta follows _PARAM_NAMES in exoplanet_simulator:
-    #   w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate  (non-fixed only)
-    #
-    # n_stars_min / n_stars_max define the log-uniform training range.
-    # fixed_occ_rate for gap/sandbox should be set to the expected rate
-    # for your target sample (default 1.0 planet per star).
-    # ------------------------------------------------------------------
-    MODELS: Dict[str, Any] = {
-        "gap": {
-            "prior_lower": np.array([0.05, 0.1]),
-            "prior_upper": np.array([0.95, 2.5]),
-            "theta_labels": ["w0", "occ_rate"],
-            "fixed_params": {
-                "sigma_max": 0.10,
-                "fixed_mu_se": 1.3,
-                "fixed_mu_sn": 2.4,
-                "fixed_sigma_se": 0.25,
-                "fixed_sigma_sn": 0.5,
-            },
-            "n_stars_min": 1_000,
-            "n_stars_max": 85_000,
-            "cf_depth": 4,
-            "output_dim": 16,
-            "summary_cls": "gap",
-            "rp_bin_edges": np.array([1.0, 1.8, 4.0]),
-            "n_train": 131_072,
-            "n_val": 16_384,
-        },
-        "sandbox": {
-            "prior_lower": np.array([0.8, 1.8, 0.1]),
-            "prior_upper": np.array([1.8, 3.5, 2.5]),
-            "theta_labels": ["mu_se", "mu_sn", "occ_rate"],
-            "fixed_params": {
-                "sigma_max": 0.10,
-                "fixed_w0": 0.5,
-                "fixed_sigma_se": 0.25,
-                "fixed_sigma_sn": 0.5,
-            },
-            "n_stars_min": 1_000,
-            "n_stars_max": 85_000,
-            "cf_depth": 6,
-            "output_dim": 24,
-            "summary_cls": "dense",
-            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-            "n_train": 131_072,
-            "n_val": 16_384,
-        },
-        "main": {
-            "prior_lower": np.array([0.05, 0.8, 1.8, 0.05, 0.05, 0.1]),
-            "prior_upper": np.array([0.95, 1.8, 3.5, 0.75, 0.75, 2.5]),
-            "theta_labels": [
-                "w0",
-                "mu_se",
-                "mu_sn",
-                "sigma_se",
-                "sigma_sn",
-                "occ_rate",
-            ],
-            "fixed_params": {},
-            "n_stars_min": 10_000,
-            "n_stars_max": None,  # set to n_stars_total below
-            "cf_depth": 16,
-            "output_dim": 64,
-            "summary_cls": "dense",
-            "rp_bin_edges": np.geomspace(1.0, 4.0, 16),
-            "n_train": 524288,
-            "n_val": 32768,
-        },
-    }
 
     if model_name not in MODELS:
         raise ValueError(f"Unknown model '{model_name}'. Choose from: {list(MODELS)}")
