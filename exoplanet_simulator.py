@@ -36,6 +36,16 @@ class ExoplanetSimulator:
         }
         self.occ_rate = fixed_occ_rate
 
+        # Precompute flattened and squared completeness for fast mean/std via
+        # matrix-vector multiply (avoids allocating an (n_stars, n_per, n_rad)
+        # intermediate on every simulation call).
+        n_per, n_rad = completeness.shape[1], completeness.shape[2]
+        self._comp_flat = completeness.reshape(n_stars_total, n_per * n_rad).astype(
+            np.float32
+        )
+        self._comp_sq_flat = self._comp_flat**2
+        self._comp_shape = (n_per, n_rad)
+
     def get_pop(self, context):
         """
         Get stellar population context vector and completeness
@@ -75,9 +85,11 @@ class ExoplanetSimulator:
         """
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness[c]
-
-        return np.sum(comp, axis=0) / n_stars, np.std(comp, axis=0)
+        c_norm = c.astype(np.float32) / n_stars
+        avg_flat = c_norm @ self._comp_flat
+        avg_sq_flat = c_norm @ self._comp_sq_flat
+        std_flat = np.sqrt(np.maximum(avg_sq_flat - avg_flat**2, 0.0))
+        return avg_flat.reshape(self._comp_shape), std_flat.reshape(self._comp_shape)
 
     def __call__(self, theta, context):
         """
@@ -113,10 +125,16 @@ class ExoplanetSimulator:
         # slice to avoid loading self.completeness[c] twice.
         c = np.array(np.unpackbits(context, count=self.n_stars_total), dtype=bool)
         n_stars = int(c.sum())
-        comp = self.completeness[c]
-        avg_comp = np.mean(comp, axis=0)
-        std_comp = np.std(comp, axis=0)
-        del comp  # free the large per-star array immediately
+
+        # Compute avg/std completeness via matmul to avoid allocating the full
+        # (n_stars, n_per, n_rad) intermediate array.
+        c_norm = c.astype(np.float32) / n_stars  # (n_stars_total,)
+        avg_flat = c_norm @ self._comp_flat  # (n_per*n_rad,)
+        avg_sq_flat = c_norm @ self._comp_sq_flat  # (n_per*n_rad,)
+        avg_comp = avg_flat.reshape(self._comp_shape)
+        std_comp = np.sqrt(np.maximum(avg_sq_flat - avg_flat**2, 0.0)).reshape(
+            self._comp_shape
+        )
 
         # Generate planets per star
         n_planets_per_star = np.random.poisson(lam=occ_rate, size=n_stars)
