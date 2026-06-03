@@ -128,6 +128,23 @@ def load_completeness(comp_fname: str):
     return probtot, c_pers, c_radii
 
 
+def load_sim_npz(path: str) -> Dict[str, np.ndarray]:
+    """Load a training/validation set produced by simulate_training.jl (or Python).
+
+    The NPZ must contain: theta, x_planets, x_comp, x_comp_std, n_stars, n_planets.
+    Returns a dict in the same format as simulate_sobol().
+    """
+    d = np.load(path)
+    return {
+        "theta": d["theta"].astype(np.float64),
+        "x_planets": d["x_planets"].astype(np.float64),
+        "x_comp": d["x_comp"].astype(np.float64),
+        "x_comp_std": d["x_comp_std"].astype(np.float64),
+        "n_stars": d["n_stars"].astype(np.float64).reshape(-1, 1),
+        "n_planets": d["n_planets"].astype(np.float64).reshape(-1, 1),
+    }
+
+
 # ---------------------------------------------------------------------------
 # BayesFlow function factories
 # ---------------------------------------------------------------------------
@@ -808,8 +825,13 @@ if __name__ == "__main__":
     # ------------------------------------------------------------------
     train_pkl = os.path.join(pkl_dir, f"training_{model_name}.pkl")
     val_pkl = os.path.join(pkl_dir, f"validation_{model_name}.pkl")
+    train_npz = os.path.join(pkl_dir, f"training_{model_name}.npz")
+    val_npz = os.path.join(pkl_dir, f"validation_{model_name}.npz")
 
-    if os.path.exists(train_pkl):
+    if os.path.exists(train_npz):
+        print(f"Loading training data from {train_npz}...", flush=True)
+        training_data = load_sim_npz(train_npz)
+    elif os.path.exists(train_pkl):
         print(f"Loading training data from {train_pkl}...", flush=True)
         with open(train_pkl, "rb") as f:
             training_data = pickle.load(f)
@@ -833,7 +855,10 @@ if __name__ == "__main__":
             pickle.dump(training_data, f)
         print(f"Saved {train_pkl}", flush=True)
 
-    if os.path.exists(val_pkl):
+    if os.path.exists(val_npz):
+        print(f"Loading validation data from {val_npz}...", flush=True)
+        validation_data = load_sim_npz(val_npz)
+    elif os.path.exists(val_pkl):
         print(f"Loading validation data from {val_pkl}...", flush=True)
         with open(val_pkl, "rb") as f:
             validation_data = pickle.load(f)

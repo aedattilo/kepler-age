@@ -53,7 +53,7 @@ PROD_MODEL=5param
 # ─────────────────────────────────────────────────────────────────────
 
 PROD_PREFIX=runs/production
-PROD_EPOCHS=2500
+PROD_EPOCHS=5000
 PROD_BATCH=512
 
 SBC_N=500

@@ -185,6 +185,15 @@ if __name__ == "__main__":
     parser.add_argument(
         "--n_post", type=int, default=500, help="Posterior samples per recovery test"
     )
+    parser.add_argument(
+        "--data_dir",
+        default=None,
+        help=(
+            "Directory of pre-generated NPZ files from simulate_training.jl. "
+            "Expected naming: {model}_{n_stars:05d}_train.npz / _val.npz. "
+            "Falls back to Python simulation if a file is missing."
+        ),
+    )
     args = parser.parse_args()
 
     print(f"sweep_dir:       {args.sweep_dir}")
@@ -276,34 +285,54 @@ if __name__ == "__main__":
             n_unique = sweep_n_train // n_reps
             n_val_unique = max(1024, n_unique // 8)
 
-            print(
-                f"Generating training data "
-                f"({n_unique}×{n_reps}={sweep_n_train}, "
-                f"{args.train_fraction:.0%} of prod {prod_n_train})...",
-                flush=True,
+            # Check for pre-generated NPZ files (from Julia)
+            train_npz = (
+                os.path.join(args.data_dir, f"{model_name}_{n_stars_val:05d}_train.npz")
+                if args.data_dir
+                else None
             )
-            training_data = om.simulate_sobol(
-                base_cfg["prior_lower"],
-                base_cfg["prior_upper"],
-                sim,
-                n_stars_val,
-                n_stars_val,
-                n_samples=n_unique,
-                n_repeats=n_reps,
-                n_cpus=num_cpus,
+            val_npz = (
+                os.path.join(args.data_dir, f"{model_name}_{n_stars_val:05d}_val.npz")
+                if args.data_dir
+                else None
             )
 
-            print(f"Generating validation data ({n_val_unique})...", flush=True)
-            val_data = om.simulate_sobol(
-                base_cfg["prior_lower"],
-                base_cfg["prior_upper"],
-                sim,
-                n_stars_val,
-                n_stars_val,
-                n_samples=n_val_unique,
-                n_repeats=1,
-                n_cpus=num_cpus,
-            )
+            if train_npz and os.path.exists(train_npz):
+                print(f"Loading training data from {train_npz}...", flush=True)
+                training_data = om.load_sim_npz(train_npz)
+            else:
+                print(
+                    f"Generating training data "
+                    f"({n_unique}×{n_reps}={sweep_n_train}, "
+                    f"{args.train_fraction:.0%} of prod {prod_n_train})...",
+                    flush=True,
+                )
+                training_data = om.simulate_sobol(
+                    base_cfg["prior_lower"],
+                    base_cfg["prior_upper"],
+                    sim,
+                    n_stars_val,
+                    n_stars_val,
+                    n_samples=n_unique,
+                    n_repeats=n_reps,
+                    n_cpus=num_cpus,
+                )
+
+            if val_npz and os.path.exists(val_npz):
+                print(f"Loading validation data from {val_npz}...", flush=True)
+                val_data = om.load_sim_npz(val_npz)
+            else:
+                print(f"Generating validation data ({n_val_unique})...", flush=True)
+                val_data = om.simulate_sobol(
+                    base_cfg["prior_lower"],
+                    base_cfg["prior_upper"],
+                    sim,
+                    n_stars_val,
+                    n_stars_val,
+                    n_samples=n_val_unique,
+                    n_repeats=1,
+                    n_cpus=num_cpus,
+                )
 
             # Build workflow
             workflow = build_workflow(
