@@ -136,15 +136,14 @@ const PCDF_SN = build_period_cdf(0.17, 1.94, 11.12)
 
 function digitize_clamp(val::Float64, edges::Vector{Float64}, n_bins::Int)::Int
     # Equivalent to np.clip(np.digitize(val, edges), 0, n_bins-1) + 1 (1-indexed)
-    idx = searchsortedfirst(edges, val)  # 1-indexed position
-    # digitize convention: bin 0 for val < edges[1], bin k for edges[k] <= val < edges[k+1]
-    # searchsortedfirst gives first index where edges[idx] >= val
-    bin = idx - 1  # 0-indexed digitize result
-    return clamp(bin, 0, n_bins - 1) + 1  # back to 1-indexed
+    # searchsortedlast: last index where edges[idx] <= val (matches np.digitize for increasing edges)
+    bin = searchsortedlast(edges, val)
+    return clamp(bin, 1, n_bins)
 end
 
 function simulate_one!(
     theta::Vector{Float64},
+    fixed::Dict{String,Float64},
     star_mask::Vector{Bool},
     n_stars::Int,
     comp::Array{Float32, 3},
@@ -154,6 +153,7 @@ function simulate_one!(
     c_pers::Vector{Float64},
     rp_bin_edges::Vector{Float64},
     sigma_max::Float64,
+    free_param_names::Vector{String},
     rng::AbstractRNG,
     # output buffers
     out_hist::Vector{Float64},
@@ -166,13 +166,26 @@ function simulate_one!(
     n_rp_bins = length(rp_bin_edges) - 1
     sigma_min = 0.02
 
-    # Unpack theta (6-param order: w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate)
-    w0       = theta[1]
-    mu_se    = theta[2]
-    mu_sn    = theta[3]
-    sigma_se = theta[4]
-    sigma_sn = theta[5]
-    occ_rate = theta[6]
+    # Build full parameter set from free theta + fixed values
+    # Canonical order: w0, mu_se, mu_sn, sigma_se, sigma_sn, occ_rate
+    all_param_names = ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"]
+    params = Dict{String,Float64}()
+    ti = 1
+    for name in all_param_names
+        if name in free_param_names
+            params[name] = theta[ti]
+            ti += 1
+        else
+            params[name] = fixed[name]
+        end
+    end
+
+    w0       = params["w0"]
+    mu_se    = params["mu_se"]
+    mu_sn    = params["mu_sn"]
+    sigma_se = params["sigma_se"]
+    sigma_sn = params["sigma_sn"]
+    occ_rate = params["occ_rate"]
 
     # ── Avg/std completeness via matmul ──
     # c_norm = star_mask / n_stars (as Float32 row vector)
@@ -321,6 +334,11 @@ function main()
     comp_fname   = cfg["comp_fname"]
     stellar_fname = cfg["stellar_fname"]
 
+    # Free and fixed parameter handling
+    free_param_names = String.(cfg["free_params"])
+    fixed_raw = get(cfg, "fixed_params", Dict())
+    fixed = Dict{String,Float64}(String(k) => Float64(v) for (k, v) in fixed_raw)
+
     n_params  = length(prior_lower)
     n_rp_bins = length(rp_bin_edges) - 1
     n_total   = n_samples * n_repeats
@@ -331,9 +349,12 @@ function main()
     n_stars_total, n_per, n_rad = size(comp)
     n_flat = n_per * n_rad
 
-    # Precompute flattened completeness
-    comp_flat    = reshape(comp, n_stars_total, n_flat)
-    comp_sq_flat = comp_flat .^ 2
+    # Precompute flattened completeness in C-order (period varies slowly,
+    # radius varies fast) to match Python's row-major reshape.
+    # Julia is column-major, so we swap rad/per before reshape.
+    comp_for_flat = permutedims(comp, (1, 3, 2))  # (n_stars, n_rad, n_per)
+    comp_flat     = reshape(comp_for_flat, n_stars_total, n_flat)
+    comp_sq_flat  = comp_flat .^ 2
 
     println("Loading stellar catalog from $stellar_fname...")
     n_stars_cat = count_stars(stellar_fname)
@@ -375,9 +396,13 @@ function main()
 
         theta = thetas[i, :]
 
-        # Draw n_stars log-uniformly
-        log_n = log(n_stars_min) + rand(rng) * (log(n_stars_max) - log(n_stars_min))
-        n_stars = min(round(Int, exp(log_n)), n_stars_total)
+        # Draw n_stars log-uniformly (or fixed if min == max)
+        if n_stars_min == n_stars_max
+            n_stars = n_stars_min
+        else
+            log_n = log(n_stars_min) + rand(rng) * (log(n_stars_max) - log(n_stars_min))
+            n_stars = min(round(Int, exp(log_n)), n_stars_total)
+        end
 
         # Random star selection
         star_mask = falses(n_stars_total)
@@ -392,10 +417,10 @@ function main()
         comp_std_buf = zeros(Float64, n_flat)
 
         n_det = simulate_one!(
-            theta, star_mask, n_stars,
+            theta, fixed, star_mask, n_stars,
             comp, comp_flat, comp_sq_flat,
             c_radii, c_pers, rp_bin_edges, sigma_max,
-            rng,
+            free_param_names, rng,
             hist_buf, comp_buf, comp_std_buf,
         )
 

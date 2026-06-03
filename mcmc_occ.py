@@ -117,20 +117,20 @@ def _period_cdf_bins(bin_edges, component):
     return probs
 
 
-def _comp_radius_bin_edges(c_radii):
+def _comp_bin_edges(centres):
     """
-    Construct effective radius bin edges for the completeness grid.
+    Construct bin edges from the completeness grid values used by np.digitize.
 
-    np.digitize(r, c_radii) with clipping maps radii to len(c_radii) bins.
-    The edges are: [0, c_radii[0], c_radii[1], ..., c_radii[-1], inf].
-    We use 0.0 and a large value as sentinels.
+    np.digitize(x, centres) with np.clip(result, 0, len-1) produces exactly
+    len(centres) bins.  We reconstruct edges as geometric midpoints between
+    consecutive centres, with sentinels at each end, giving len(centres)+1
+    edges and len(centres) bins.
     """
-    return np.concatenate([[0.0], c_radii, [1e4]])
-
-
-def _comp_period_bin_edges(c_pers):
-    """Analogous to _comp_radius_bin_edges for periods."""
-    return np.concatenate([[0.0], c_pers, [1e6]])
+    log_c = np.log(centres)
+    mids = np.exp(0.5 * (log_c[:-1] + log_c[1:]))
+    lo = centres[0] ** 2 / mids[0] if len(mids) > 0 else centres[0] * 0.5
+    hi = centres[-1] ** 2 / mids[-1] if len(mids) > 0 else centres[-1] * 2.0
+    return np.concatenate([[lo], mids, [hi]])
 
 
 def precompute_sensitivity(completeness, star_mask):
@@ -176,12 +176,14 @@ def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr):
     n_per, n_rad = C_kr.shape
 
     # --- Radius probabilities on the completeness grid ---
-    comp_r_edges = _comp_radius_bin_edges(c_radii)
+    # _comp_bin_edges produces len(c_radii)+1 edges → len(c_radii) bins,
+    # matching the completeness grid dimension.
+    comp_r_edges = _comp_bin_edges(c_radii)
     f_se_r = _lognormal_cdf_bins(comp_r_edges, mu_se, sigma_se)
     f_sn_r = _lognormal_cdf_bins(comp_r_edges, mu_sn, sigma_sn)
 
     # --- Period probabilities on the completeness grid ---
-    comp_p_edges = _comp_period_bin_edges(c_pers)
+    comp_p_edges = _comp_bin_edges(c_pers)
     g_se_k = _period_cdf_bins(comp_p_edges, "se")
     g_sn_k = _period_cdf_bins(comp_p_edges, "sn")
 
@@ -195,17 +197,11 @@ def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr):
     rate_r = rate_kr.sum(axis=0)  # (n_rad,)
 
     # Map each completeness radius cell to an output histogram bin.
-    # Cell centres (midpoints of the effective edges):
-    cell_centres = 0.5 * (comp_r_edges[:-1] + comp_r_edges[1:])
-    # Clip the sentinel edges to something sensible for binning
-    cell_centres[0] = comp_r_edges[1] * 0.5  # below the grid
-    cell_centres[-1] = comp_r_edges[-2] * 1.5  # above the grid
-
     n_out = len(rp_bin_edges) - 1
     lambda_j = np.zeros(n_out)
     for r_idx in range(n_rad):
-        # Which output bin does this completeness cell fall in?
-        j = np.searchsorted(rp_bin_edges, cell_centres[r_idx]) - 1
+        # Which output bin does this completeness cell centre fall in?
+        j = np.searchsorted(rp_bin_edges, c_radii[r_idx]) - 1
         if 0 <= j < n_out:
             lambda_j[j] += rate_r[r_idx]
 
@@ -272,49 +268,43 @@ def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr
 # ---------------------------------------------------------------------------
 
 
-def load_planet_histogram(planet_fname, star_mask, rp_bin_edges, n_stars_total):
+def load_planet_histogram(
+    planet_fname, stellar_fname, star_mask, rp_bin_edges, star_id_col, planet_star_id_col,
+    planet_rad_col,
+):
     """
     Load planet catalog and build the observed radius histogram for stars
     in star_mask.
 
-    Expects a CSV with columns: kepid (or KIC), koi_prad (planet radius).
-    Adjust column names as needed.
+    Parameters
+    ----------
+    planet_fname : str
+        Path to planet catalog CSV
+    stellar_fname : str
+        Path to stellar catalog CSV (same one used to build star_mask)
+    star_mask : array of bool, shape (n_stars_total,)
+        Which stars are in the subsample
+    rp_bin_edges : array
+        Output histogram bin edges
+    star_id_col : str
+        Column name for star ID in the stellar catalog
+    planet_star_id_col : str
+        Column name for host star ID in the planet catalog
+    planet_rad_col : str
+        Column name for planet radius in the planet catalog
     """
     import pandas as pd
 
-    df = pd.read_csv(planet_fname)
+    stars = pd.read_csv(stellar_fname)
+    planets = pd.read_csv(planet_fname)
 
-    # Try common column name variants
-    id_col = None
-    for c in ["kepid", "KIC", "kic", "star_id", "kepoi_name"]:
-        if c in df.columns:
-            id_col = c
-            break
-    if id_col is None:
-        raise ValueError(
-            f"Cannot find star ID column in {planet_fname}. "
-            f"Available: {list(df.columns)}"
-        )
+    # Get the star IDs that are in the subsample
+    selected_ids = set(stars.loc[star_mask, star_id_col].values)
 
-    rad_col = None
-    for c in ["koi_prad", "Rp", "rp", "planet_radius", "prad"]:
-        if c in df.columns:
-            rad_col = c
-            break
-    if rad_col is None:
-        raise ValueError(
-            f"Cannot find radius column in {planet_fname}. "
-            f"Available: {list(df.columns)}"
-        )
+    # Filter planets to only those around selected stars
+    mask = planets[planet_star_id_col].isin(selected_ids)
+    radii = planets.loc[mask, planet_rad_col].values
 
-    # Filter to stars in the subsample
-    # star_mask is a boolean array of length n_stars_total
-    # We need to map planet host IDs to indices in the stellar catalog
-    # For now, assume the planet catalog has an integer ID that can be
-    # checked against the stellar catalog index
-    # This is a simplification — in practice you may need a join on KIC ID
-
-    radii = df[rad_col].values
     hist, _ = np.histogram(radii, bins=rp_bin_edges)
     return hist
 
@@ -411,6 +401,9 @@ if __name__ == "__main__":
         default=None,
         help="Number of stars to use (random subsample). Default: all.",
     )
+    parser.add_argument("--star_id_col", default="kepid")
+    parser.add_argument("--planet_star_id_col", default="kepid")
+    parser.add_argument("--planet_rad_col", default="koi_prad")
     args = parser.parse_args()
 
     np.random.seed(args.seed)
@@ -450,7 +443,8 @@ if __name__ == "__main__":
 
     # Observed planet histogram
     observed = load_planet_histogram(
-        args.planet_fname, star_mask, rp_bin_edges, n_stars_total
+        args.planet_fname, args.stellar_fname, star_mask, rp_bin_edges,
+        args.star_id_col, args.planet_star_id_col, args.planet_rad_col,
     )
     print(f"Observed histogram: {observed}  (total={observed.sum()} planets)")
 

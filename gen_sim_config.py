@@ -29,7 +29,27 @@ import os
 
 import numpy as np
 
-from model_configs import MODELS, MODEL_ORDER
+from model_configs import MODELS, MODEL_ORDER, DEFAULTS, _PARAM_ORDER
+
+
+def _fixed_params_for_sim(cfg, extra_fixed=None):
+    """Build the fixed_params dict for Julia: all non-free physics params.
+
+    Does NOT include sigma_max (that's separate).
+    """
+    free = set(cfg["theta_labels"])
+    fixed = {}
+    for p in _PARAM_ORDER:
+        if p not in free:
+            # Use the value from model_configs fixed_params (strip "fixed_" prefix)
+            key = f"fixed_{p}"
+            if key in cfg["fixed_params"]:
+                fixed[p] = cfg["fixed_params"][key]
+            else:
+                fixed[p] = DEFAULTS[p]
+    if extra_fixed:
+        fixed.update(extra_fixed)
+    return fixed
 
 
 def make_single_config(cfg, comp_fname, stellar_fname, n_stars_max_override, seed,
@@ -47,6 +67,8 @@ def make_single_config(cfg, comp_fname, stellar_fname, n_stars_max_override, see
     return {
         "prior_lower": cfg["prior_lower"].tolist(),
         "prior_upper": cfg["prior_upper"].tolist(),
+        "free_params": cfg["theta_labels"],
+        "fixed_params": _fixed_params_for_sim(cfg),
         "rp_bin_edges": cfg["rp_bin_edges"].tolist(),
         "sigma_max": cfg["fixed_params"].get("sigma_max", 0.10),
         "n_stars_min": cfg["n_stars_min"],
@@ -72,26 +94,26 @@ def make_sweep_config(cfg, comp_fname, stellar_fname, n_stars_val,
     else:
         n_unique = sweep_n_train // n_reps
 
-    # For sweeps, the occ_rate prior is replaced by a fixed value.
-    # The prior bounds still need to include it for theta ordering,
-    # but the Julia simulator doesn't use priors — it uses the theta
-    # values directly. We inject occ_rate into each theta by setting
-    # the prior bounds to [occ_rate, occ_rate].
+    # For sweeps, occ_rate is fixed — remove it from the prior bounds
+    # and add it to fixed_params so Julia uses it for simulation but
+    # doesn't include it in the output theta.
+    theta_labels = list(cfg["theta_labels"])
     prior_lower = cfg["prior_lower"].tolist()
     prior_upper = cfg["prior_upper"].tolist()
-    theta_labels = cfg["theta_labels"]
 
-    # Find occ_rate index and fix it
-    fixed_occ_rate = None
+    extra_fixed = {}
     if "occ_rate" in theta_labels:
         idx = theta_labels.index("occ_rate")
-        prior_lower[idx] = occ_rate
-        prior_upper[idx] = occ_rate
-        fixed_occ_rate = occ_rate
+        theta_labels.pop(idx)
+        prior_lower.pop(idx)
+        prior_upper.pop(idx)
+        extra_fixed["occ_rate"] = occ_rate
 
     return {
         "prior_lower": prior_lower,
         "prior_upper": prior_upper,
+        "free_params": theta_labels,
+        "fixed_params": _fixed_params_for_sim(cfg, extra_fixed),
         "rp_bin_edges": cfg["rp_bin_edges"].tolist(),
         "sigma_max": cfg["fixed_params"].get("sigma_max", 0.10),
         "n_stars_min": n_stars_val,
@@ -101,7 +123,6 @@ def make_sweep_config(cfg, comp_fname, stellar_fname, n_stars_val,
         "comp_fname": comp_fname,
         "stellar_fname": stellar_fname,
         "seed": seed,
-        "fixed_occ_rate": fixed_occ_rate,
     }
 
 

@@ -25,6 +25,7 @@ DEFAULTS: Dict[str, float] = {
     "mu_sn": 2.55,
     "sigma_se": 0.29,
     "sigma_sn": 0.48,
+    "occ_rate": 1.8,
 }
 
 # ── Prior bounds (shared across all models that free a given parameter) ──
