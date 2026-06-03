@@ -42,6 +42,7 @@ using NPZ
 using Random
 using LinearAlgebra
 using Base.Threads
+using Distributions  # for Poisson
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Load data
@@ -111,19 +112,12 @@ function build_period_cdf(beta, gamma, P0; n_grid=500)
     return PeriodCDF(grid, cdf)
 end
 
-function sample_period(pcdf::PeriodCDF, rng::AbstractRNG, n::Int)
-    u = rand(rng, n) .* pcdf.cdf[end]
-    # Linear interpolation: interp(u, cdf, grid)
-    periods = similar(u)
-    for i in 1:n
-        # Binary search in cdf
-        idx = searchsortedfirst(pcdf.cdf, u[i])
-        idx = clamp(idx, 2, length(pcdf.cdf))
-        # Linear interp
-        t = (u[i] - pcdf.cdf[idx-1]) / (pcdf.cdf[idx] - pcdf.cdf[idx-1] + 1e-30)
-        periods[i] = pcdf.grid[idx-1] + t * (pcdf.grid[idx] - pcdf.grid[idx-1])
-    end
-    return periods
+function sample_period(pcdf::PeriodCDF, rng::AbstractRNG)::Float64
+    u = rand(rng) * pcdf.cdf[end]
+    idx = searchsortedfirst(pcdf.cdf, u)
+    idx = clamp(idx, 2, length(pcdf.cdf))
+    t = (u - pcdf.cdf[idx-1]) / (pcdf.cdf[idx] - pcdf.cdf[idx-1] + 1e-30)
+    return pcdf.grid[idx-1] + t * (pcdf.grid[idx] - pcdf.grid[idx-1])
 end
 
 # Precompute period CDFs
@@ -135,16 +129,17 @@ const PCDF_SN = build_period_cdf(0.17, 1.94, 11.12)
 # ──────────────────────────────────────────────────────────────────────────────
 
 function digitize_clamp(val::Float64, edges::Vector{Float64}, n_bins::Int)::Int
-    # Equivalent to np.clip(np.digitize(val, edges), 0, n_bins-1) + 1 (1-indexed)
-    # searchsortedlast: last index where edges[idx] <= val (matches np.digitize for increasing edges)
-    bin = searchsortedlast(edges, val)
-    return clamp(bin, 1, n_bins)
+    # Equivalent to np.clip(np.digitize(val, edges), 0, n_bins-1), but 1-indexed.
+    # np.digitize = searchsorted(side='right') = first index where edges[i] > val.
+    # In Julia: searchsortedlast gives last index where edges[i] <= val,
+    # so searchsortedlast + 1 = first index where edges[i] > val (1-indexed).
+    return clamp(searchsortedlast(edges, val) + 1, 1, n_bins)
 end
 
 function simulate_one!(
     theta::Vector{Float64},
     fixed::Dict{String,Float64},
-    star_mask::Vector{Bool},
+    star_mask::AbstractVector{Bool},
     n_stars::Int,
     comp::Array{Float32, 3},
     comp_flat::Matrix{Float32},
@@ -216,10 +211,9 @@ function simulate_one!(
 
     # ── Generate planets ──
     fill!(out_hist, 0.0)
-    n_planets_total = 0
 
-    # Collect star indices for detected planets
-    star_indices = Int[]  # indices of selected stars (1-indexed)
+    # Collect star indices
+    star_indices = Int[]
     @inbounds for s in 1:n_stars_total
         if star_mask[s]
             push!(star_indices, s)
@@ -234,7 +228,7 @@ function simulate_one!(
 
     detected_count = 0
 
-    for (local_idx, star_id) in enumerate(star_indices)
+    for star_id in star_indices
         np_star = rand(rng, Poisson(occ_rate))
         if np_star == 0
             continue
@@ -259,9 +253,9 @@ function simulate_one!(
 
             # Draw period
             if is_se
-                period = sample_period(PCDF_SE, rng, 1)[1]
+                period = sample_period(PCDF_SE, rng)
             else
-                period = sample_period(PCDF_SN, rng, 1)[1]
+                period = sample_period(PCDF_SN, rng)
             end
 
             # Bin into completeness grid
@@ -278,8 +272,9 @@ function simulate_one!(
             frac_sigma = abs(sigma_min + (sigma_max - sigma_min) * (1 - p_det))
             noisy_radius = radius * exp(randn(rng) * frac_sigma)
 
-            # Histogram into output bins
-            h_bin = searchsortedfirst(rp_bin_edges, noisy_radius) - 1
+            # Histogram into output bins (searchsortedlast matches np.histogram:
+            # bin k covers [edges[k], edges[k+1]))
+            h_bin = searchsortedlast(rp_bin_edges, noisy_radius)
             if h_bin >= 1 && h_bin <= n_rp_bins
                 out_hist[h_bin] += 1.0
                 detected_count += 1
@@ -457,5 +452,4 @@ function main()
     println("Done. Output shape: ($n_total, $n_params) thetas, ($n_total, $n_rp_bins) histograms")
 end
 
-using Distributions  # for Poisson
 main()
