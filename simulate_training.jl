@@ -23,7 +23,7 @@ Each NPZ contains: theta, x_planets, x_comp, x_comp_std, n_stars, n_planets
 using FITSIO
 using JSON
 using Sobol
-using NPZ
+using HDF5
 using Random
 using LinearAlgebra
 using Base.Threads
@@ -461,19 +461,27 @@ function main()
     )
 
     mkpath(output_dir)
-    train_path = joinpath(output_dir, "$(model_name)_train.npz")
-    val_path   = joinpath(output_dir, "$(model_name)_val.npz")
+    train_path = joinpath(output_dir, "$(model_name)_train.h5")
+    val_path   = joinpath(output_dir, "$(model_name)_val.h5")
 
     # ── Training set ─────────────────────────────────────────────────────────
     println("\nGenerating training set ($n_train samples)...")
     train_data = run_simulation(n_train, 1, seed, shared_args...)
-    npzwrite(train_path, train_data)
+    h5open(train_path, "w") do f
+        for (k, v) in train_data
+            f[k] = v
+        end
+    end
     println("Saved $train_path")
 
     # ── Validation set ───────────────────────────────────────────────────────
     println("\nGenerating validation set ($n_val samples)...")
     val_data = run_simulation(n_val, 1, seed + 100_000, shared_args...)
-    npzwrite(val_path, val_data)
+    h5open(val_path, "w") do f
+        for (k, v) in val_data
+            f[k] = v
+        end
+    end
     println("Saved $val_path")
 
     println("\nDone.")
