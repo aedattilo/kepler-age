@@ -100,7 +100,20 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         ]
 
         self.idem_pool = keras.layers.Flatten()
-        # self.idem_dense = keras.layers.Dense(8,activation="relu")
+
+        # -------- Per-star rate encoder (Conv1D) --------
+        # counts / n_stars gives per-star detection rate per bin,
+        # directly proportional to occ_rate * intrinsic_shape * completeness.
+        # Dividing out n_stars upfront lets the network isolate occ_rate.
+
+        self.rate_conv = [
+            keras.layers.Conv1D(8, 3, padding="same", activation="relu"),
+            keras.layers.Conv1D(8, 3, padding="same", activation="relu"),
+            keras.layers.Conv1D(8, 3, padding="same", activation="relu"),
+            keras.layers.Conv1D(8, 3, padding="same", activation="relu"),
+        ]
+
+        self.rate_pool = keras.layers.Flatten()
 
         # -------- Completeness encoder (Conv2D) --------
 
@@ -115,11 +128,13 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         # self.comp_dense = keras.layers.Dense(8,activation="relu")
 
         self.nstar_layers = [
-            keras.layers.Dense(4, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
         ]
 
         self.nplanet_layers = [
-            keras.layers.Dense(4, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
         ]
 
         # -------- Fixed Gaussian smoothing kernel (sigma=1 bin, non-trainable) --------
@@ -185,10 +200,9 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             comp_r_err_resampled, -1
         )  # (batch, n_bins, 1)
 
-        # n_stars
-        n_stars = summary_variables[:, j_end : j_end + 1] + 1
-        n_stars = tf.cast(n_stars, tf.float32)
-        n_stars = tf.math.log(n_stars + 1.0)  # important normalization
+        # n_stars (keep raw value for per-star rate, then log-transform)
+        n_stars_raw = tf.cast(summary_variables[:, j_end : j_end + 1], tf.float32) + 1.0
+        n_stars = tf.math.log(n_stars_raw + 1.0)  # important normalization
 
         # n_planets (total detected planets — tells network how much to trust histogram shape)
         n_planets = summary_variables[:, j_end + 1 : j_end + 2]
@@ -231,7 +245,20 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         for layer in self.idem_conv:
             idem = layer(idem)
         idem_summary = self.idem_pool(idem)
-        # idem_summary = self.idem_dense(idem_summary)
+
+        # -------------------------
+        # Per-star rate encoder (Conv1D)
+        # -------------------------
+        # counts_per_bin / n_stars ∝ occ_rate * intrinsic_shape * completeness
+        # Scale by 1e4 then log1p to put in a good dynamic range
+
+        n_stars_expand = tf.expand_dims(n_stars_raw, -1)  # (batch, 1, 1)
+        rate_per_star = x_planets_raw / (n_stars_expand + 1.0)
+        rate_per_star = tf.math.log1p(rate_per_star * 1e4)
+
+        for layer in self.rate_conv:
+            rate_per_star = layer(rate_per_star)
+        rate_summary = self.rate_pool(rate_per_star)
 
         # -------------------------
         # Completeness encoder (Conv2D)
@@ -273,7 +300,14 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             n_planets = layer(n_planets)
 
         combined = self.combined(
-            [planet_summary, comp_summary, idem_summary, n_stars, n_planets]
+            [
+                planet_summary,
+                comp_summary,
+                idem_summary,
+                rate_summary,
+                n_stars,
+                n_planets,
+            ]
         )
 
         # -------------------------
@@ -362,13 +396,26 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
 
     def _build_layers(self):
 
-        # -------- Planet encoder (Dense): 4 channels × 16 bins = 64 inputs --------
-        # channels: anscombe, log_rate, uncertainty, idem (comp-corrected log rate)
+        # -------- Planet shape encoder (Dense) --------
+        # channels: anscombe, idem (comp-corrected log rate)
+        # These channels carry shape information (w0, mu_se, mu_sn, sigmas).
 
         self.planet_net = [
             keras.layers.Flatten(),
-            keras.layers.Dense(128, activation="relu"),
             keras.layers.Dense(64, activation="relu"),
+            keras.layers.Dense(32, activation="relu"),
+        ]
+
+        # -------- Per-star rate encoder (Dense) --------
+        # Dedicated branch for counts/n_stars per bin.
+        # Directly proportional to occ_rate × intrinsic_shape × completeness;
+        # having its own encoder prevents shape channels from drowning out
+        # the overall-rate signal.
+
+        self.rate_net = [
+            keras.layers.Flatten(),
+            keras.layers.Dense(32, activation="relu"),
+            keras.layers.Dense(16, activation="relu"),
         ]
 
         # -------- Completeness encoder (Dense): 2 channels × 16 bins = 32 inputs --------
@@ -377,6 +424,18 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
             keras.layers.Flatten(),
             keras.layers.Dense(32, activation="relu"),
             keras.layers.Dense(16, activation="relu"),
+        ]
+
+        # -------- Scalar encoders --------
+
+        self.nstar_layers = [
+            keras.layers.Dense(8, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
+        ]
+
+        self.nplanet_layers = [
+            keras.layers.Dense(8, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
         ]
 
         # -------- Final summary --------
@@ -433,28 +492,38 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         n_planets = tf.math.log(n_planets + 1.0)
 
         # -------------------------
-        # Planet encoder (Dense)
+        # Planet shape encoder (Dense)
         # -------------------------
 
         x_planets_raw = tf.expand_dims(x_planets_raw, -1)  # (batch, n_bins, 1)
         n_stars_expanded = tf.reshape(n_stars_raw, (-1, 1, 1))
-        x_rate = x_planets_raw / n_stars_expanded  # planets per star per bin
+        x_rate = x_planets_raw / (n_stars_expanded + 1.0)  # planets per star per bin
         planets_anscombe = 2.0 * tf.math.sqrt(
             x_planets_raw + 0.375
         )  # anscombe transform
-        # planets_uncertainty = 1.0 / tf.math.sqrt(x_planets_raw + 1.0)  # poisson uncertainty
         idem = tf.math.log1p(
             x_rate / (comp_expanded + 1e-6)
         )  # completeness-corrected log rate
         planets = tf.concat(
-            # [planets_anscombe, tf.math.log1p(x_rate), planets_uncertainty, idem],
-            [planets_anscombe, tf.math.log1p(x_rate), idem],
+            [planets_anscombe, idem],
             axis=-1,
-        )  # (batch, n_bins, 3)
+        )  # (batch, n_bins, 2) — shape channels
 
         for layer in self.planet_net:
             planets = layer(planets)
         planet_summary = planets
+
+        # -------------------------
+        # Per-star rate encoder (Dense)
+        # -------------------------
+        # Dedicated branch: log1p(counts/n_stars * 1e4) per bin.
+        # Isolates the overall-rate signal (∝ occ_rate) from shape.
+
+        rate_per_star = tf.math.log1p(x_rate * 1e4)  # (batch, n_bins, 1)
+
+        for layer in self.rate_net:
+            rate_per_star = layer(rate_per_star)
+        rate_summary = rate_per_star
 
         # -------------------------
         # Completeness encoder (Dense)
@@ -467,10 +536,22 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         comp_summary = comp
 
         # -------------------------
+        # Scalar encoders
+        # -------------------------
+
+        for layer in self.nstar_layers:
+            n_stars = layer(n_stars)
+
+        for layer in self.nplanet_layers:
+            n_planets = layer(n_planets)
+
+        # -------------------------
         # Combine
         # -------------------------
 
-        combined = self.combined([planet_summary, comp_summary, n_stars, n_planets])
+        combined = self.combined(
+            [planet_summary, comp_summary, rate_summary, n_stars, n_planets]
+        )
 
         # -------------------------
         # Final MLP

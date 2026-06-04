@@ -107,6 +107,67 @@ def build_workflow(
     return workflow
 
 
+def _load_data(data_dir, model_name, split):
+    """Try to load pre-generated data from data_dir.
+
+    Searches for (in order):
+      {model}_{split}.h5, {model}_{split}.npz, {model}_{split}.pkl
+    Returns None if data_dir is None or no file is found.
+    """
+    if data_dir is None:
+        return None
+
+    import pickle
+
+    # HDF5: primary format for large files (no 4GB ZIP limit)
+    h5_path = os.path.join(data_dir, f"{model_name}_{split}.h5")
+    if os.path.exists(h5_path):
+        import h5py
+
+        print(f"Loading {split} data from {h5_path}...", flush=True)
+        with h5py.File(h5_path, "r") as f:
+            # Julia writes HDF5 in column-major order; transpose to get
+            # (n_samples, n_features) as Python/numpy expects.
+            return {
+                "theta": f["theta"][:].T.astype(np.float64),
+                "x_planets": f["x_planets"][:].T.astype(np.float64),
+                "x_comp": f["x_comp"][:].T.astype(np.float64),
+                "x_comp_std": f["x_comp_std"][:].T.astype(np.float64),
+                "n_stars": f["n_stars"][:].T.astype(np.float64).reshape(-1, 1),
+                "n_planets": f["n_planets"][:].T.astype(np.float64).reshape(-1, 1),
+            }
+
+    # NPZ: legacy Julia/Python format (limited to ~4GB)
+    npz_path = os.path.join(data_dir, f"{model_name}_{split}.npz")
+    if os.path.exists(npz_path):
+        print(f"Loading {split} data from {npz_path}...", flush=True)
+        return om.load_sim_npz(npz_path)
+
+    # Pickle: legacy Python format
+    long_split = {"train": "training", "val": "validation"}.get(split, split)
+    for pattern in [
+        f"{model_name}_{split}.pkl",
+        f"{split}_{model_name}.pkl",
+        f"{long_split}_{model_name}.pkl",
+        f"{split}_main.pkl",
+        f"{long_split}_main.pkl",
+    ]:
+        pkl_path = os.path.join(data_dir, pattern)
+        if os.path.exists(pkl_path):
+            print(f"Loading {split} data from {pkl_path}...", flush=True)
+            with open(pkl_path, "rb") as f:
+                d = pickle.load(f)
+            d.pop("context", None)
+            # Ensure consistent dtypes and shapes
+            for key in ["theta", "x_planets", "x_comp", "x_comp_std"]:
+                d[key] = d[key].astype(np.float64)
+            d["n_stars"] = d["n_stars"].astype(np.float64).reshape(-1, 1)
+            d["n_planets"] = d["n_planets"].astype(np.float64).reshape(-1, 1)
+            return d
+
+    return None
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train a BayesFlow NPE model.")
     parser.add_argument("stellar_fname", help="Stellar catalog CSV")
@@ -118,12 +179,6 @@ if __name__ == "__main__":
         default=None,
         help="Directory of pre-generated NPZ files: {model}_train.npz / _val.npz",
     )
-    parser.add_argument(
-        "--train_fraction",
-        type=float,
-        default=1.0,
-        help="Fraction of model config's n_train to use (default: 1.0)",
-    )
     parser.add_argument("--epochs", type=int, default=500)
     parser.add_argument("--batch_size", type=int, default=1024)
     args = parser.parse_args()
@@ -133,8 +188,7 @@ if __name__ == "__main__":
     print(f"Model:           {args.model_name}")
     print(f"Output:          {args.out_dir}")
     print(f"Epochs:          {args.epochs}")
-    print(f"Batch size:      {args.batch_size}")
-    print(f"Train fraction:  {args.train_fraction}", flush=True)
+    print(f"Batch size:      {args.batch_size}", flush=True)
 
     # Load catalog and completeness
     n_stars_total = om.load_stars(args.stellar_fname)
@@ -157,61 +211,24 @@ if __name__ == "__main__":
         **cfg["fixed_params"],
     )
 
-    # Training budget
-    prod_n_train = cfg["n_train"]
-    n_reps = cfg["n_repeats"]
-    sweep_n_train = max(1024, 2 ** int(np.log2(prod_n_train * args.train_fraction)))
-    n_unique = sweep_n_train // n_reps
-    n_val_unique = max(1024, n_unique // 8)
-
-    # Load or generate training data
-    train_npz = (
-        os.path.join(args.data_dir, f"{args.model_name}_train.npz")
-        if args.data_dir
-        else None
-    )
-    val_npz = (
-        os.path.join(args.data_dir, f"{args.model_name}_val.npz")
-        if args.data_dir
-        else None
-    )
-
-    if train_npz and os.path.exists(train_npz):
-        print(f"Loading training data from {train_npz}...", flush=True)
-        training_data = om.load_sim_npz(train_npz)
-    else:
-        print(
-            f"Generating training data "
-            f"({n_unique}x{n_reps}={sweep_n_train}, "
-            f"{args.train_fraction:.0%} of prod {prod_n_train})...",
-            flush=True,
+    # Load training data
+    training_data = _load_data(args.data_dir, args.model_name, "train")
+    if training_data is None:
+        raise FileNotFoundError(
+            f"No training data for '{args.model_name}' in {args.data_dir!r}. "
+            f"Run: julia --project=. -t auto simulate_training.jl "
+            f"configs/{args.model_name}.json <output_dir>"
         )
-        training_data = om.simulate_sobol(
-            cfg["prior_lower"],
-            cfg["prior_upper"],
-            sim,
-            cfg["n_stars_min"],
-            cfg["n_stars_max"],
-            n_samples=n_unique,
-            n_repeats=n_reps,
-            n_cpus=num_cpus,
-        )
+    print(f"Training samples: {len(training_data['theta'])}", flush=True)
 
-    if val_npz and os.path.exists(val_npz):
-        print(f"Loading validation data from {val_npz}...", flush=True)
-        val_data = om.load_sim_npz(val_npz)
-    else:
-        print(f"Generating validation data ({n_val_unique})...", flush=True)
-        val_data = om.simulate_sobol(
-            cfg["prior_lower"],
-            cfg["prior_upper"],
-            sim,
-            cfg["n_stars_min"],
-            cfg["n_stars_max"],
-            n_samples=n_val_unique,
-            n_repeats=1,
-            n_cpus=num_cpus,
+    val_data = _load_data(args.data_dir, args.model_name, "val")
+    if val_data is None:
+        raise FileNotFoundError(
+            f"No validation data for '{args.model_name}' in {args.data_dir!r}. "
+            f"Run: julia --project=. -t auto simulate_training.jl "
+            f"configs/{args.model_name}.json <output_dir>"
         )
+    print(f"Validation samples: {len(val_data['theta'])}", flush=True)
 
     # Save config.json (used by sbc.py, infer.py, eval_nstars.py, etc.)
     config_to_save = {
