@@ -1,0 +1,13 @@
+{
+  "_comment": "Small test config for 5param — verify the pipeline runs locally before cluster submission.",
+
+  "model": "5param",
+
+  "stellar_fname": "stellarCatalogs/dr25-berger-lu-bouma-merged.csv",
+  "comp_fname":    "completeness/out20260429_merged_25x25_stack.fits.gz",
+
+  "n_train": 512,
+  "n_val":   128,
+
+  "seed": 42
+}

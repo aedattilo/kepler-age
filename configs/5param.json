@@ -1,0 +1,13 @@
+{
+  "_comment": "Run config for 5param model. Edit paths and sample sizes here. Priors and architecture live in model_configs.json.",
+
+  "model": "5param",
+
+  "stellar_fname": "stellarCatalogs/dr25-berger-lu-bouma-merged.csv",
+  "comp_fname":    "completeness/out20260429_merged_25x25_stack.fits.gz",
+
+  "n_train": 262144,
+  "n_val":   32768,
+
+  "seed": 42
+}
