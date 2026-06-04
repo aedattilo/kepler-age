@@ -1,38 +1,23 @@
 """
 Fast training-set generator for BayesFlow occurrence rate inference.
 
-Replicates the Python ExoplanetSimulator + simulate_sobol pipeline in Julia
-for ~20-50x speedup.  Outputs an NPZ file that occ_model.py can load directly.
-
 Usage
 -----
-    julia -t auto simulate_training.jl config.json output.npz
+    julia --project=. -t auto simulate_training.jl configs/6param.json [output_dir]
 
-config.json fields
-------------------
-    prior_lower    : [Float64...]     — lower prior bounds
-    prior_upper    : [Float64...]     — upper prior bounds
-    rp_bin_edges   : [Float64...]     — output histogram bin edges
-    sigma_max      : Float64          — max fractional radius noise (default 0.10)
-    n_stars_min    : Int              — min stars per simulation
-    n_stars_max    : Int              — max stars per simulation
-    n_samples      : Int              — number of unique Sobol thetas
-    n_repeats      : Int              — likelihood repeats per theta
-    comp_fname     : String           — path to completeness FITS
-    stellar_fname  : String           — path to stellar catalog CSV
-    seed           : Int (optional)   — RNG seed (default 42)
+    configs/6param.json  — run config specifying data paths, sample sizes, seed
+    output_dir           — where to write output NPZ files (default: current directory)
 
-Output NPZ keys (matching Python simulate_sobol)
--------------------------------------------------
-    theta          : (n_total, n_params) Float64
-    x_planets      : (n_total, n_rp_bins) Float64
-    x_comp         : (n_total, n_per * n_rad) Float64
-    x_comp_std     : (n_total, n_per * n_rad) Float64
-    n_stars        : (n_total, 1) Float64
-    n_planets      : (n_total, 1) Float64
+The script reads model priors and architecture from model_configs.json (same
+directory as this script), then generates both train and validation datasets
+in one run.
 
-Dependencies: FITSIO, JSON, Sobol, NPZ, CSV
-    ] add FITSIO JSON Sobol NPZ CSV
+Output
+------
+    {output_dir}/{model}_train.npz
+    {output_dir}/{model}_val.npz
+
+Each NPZ contains: theta, x_planets, x_comp, x_comp_std, n_stars, n_planets
 """
 
 using FITSIO
@@ -308,73 +293,22 @@ end
 # Main
 # ──────────────────────────────────────────────────────────────────────────────
 
-function main()
-    if length(ARGS) < 2
-        println("Usage: julia -t auto simulate_training.jl config.json output.npz")
-        exit(1)
-    end
-
-    cfg = JSON.parsefile(ARGS[1])
-    outpath = ARGS[2]
-
-    prior_lower  = Float64.(cfg["prior_lower"])
-    prior_upper  = Float64.(cfg["prior_upper"])
-    rp_bin_edges = Float64.(cfg["rp_bin_edges"])
-    sigma_max    = get(cfg, "sigma_max", 0.10)
-    n_stars_min  = Int(cfg["n_stars_min"])
-    n_stars_max  = Int(cfg["n_stars_max"])
-    n_samples    = Int(cfg["n_samples"])
-    n_repeats    = Int(get(cfg, "n_repeats", 1))
-    seed         = Int(get(cfg, "seed", 42))
-    comp_fname   = cfg["comp_fname"]
-    stellar_fname = cfg["stellar_fname"]
-
-    # Free and fixed parameter handling
-    free_param_names = String.(cfg["free_params"])
-    fixed_raw = get(cfg, "fixed_params", Dict())
-    fixed = Dict{String,Float64}(String(k) => Float64(v) for (k, v) in fixed_raw)
-
+function run_simulation(
+    n_samples, n_repeats, seed,
+    prior_lower, prior_upper, rp_bin_edges, sigma_max,
+    n_stars_min, n_stars_max, n_stars_total,
+    free_param_names, fixed,
+    comp, comp_flat, comp_sq_flat, c_radii, c_pers,
+)
     n_params  = length(prior_lower)
     n_rp_bins = length(rp_bin_edges) - 1
+    n_flat    = size(comp_flat, 2)
     n_total   = n_samples * n_repeats
 
-    println("Loading completeness from $comp_fname...")
-    comp_f64, c_pers, c_radii = load_completeness(comp_fname)
-    comp = Float32.(comp_f64)
-    n_stars_total, n_per, n_rad = size(comp)
-    n_flat = n_per * n_rad
-
-    # Precompute flattened completeness in C-order (period varies slowly,
-    # radius varies fast) to match Python's row-major reshape.
-    # Julia is column-major, so we swap rad/per before reshape.
-    comp_for_flat = permutedims(comp, (1, 3, 2))  # (n_stars, n_rad, n_per)
-    comp_flat     = reshape(comp_for_flat, n_stars_total, n_flat)
-    comp_sq_flat  = comp_flat .^ 2
-
-    println("Loading stellar catalog from $stellar_fname...")
-    n_stars_cat = count_stars(stellar_fname)
-    @assert n_stars_cat == n_stars_total "Star count mismatch: catalog=$n_stars_cat, completeness=$n_stars_total"
-
-    if n_stars_max > n_stars_total
-        n_stars_max = n_stars_total
-    end
-
-    println("Generating $n_samples Sobol thetas...")
     thetas_unique = sobol_samples(prior_lower, prior_upper, n_samples)
-
-    # Expand with repeats
-    if n_repeats > 1
-        thetas = repeat(thetas_unique, inner=(n_repeats, 1))
-    else
-        thetas = thetas_unique
-    end
+    thetas = n_repeats > 1 ? repeat(thetas_unique, inner=(n_repeats, 1)) : thetas_unique
     @assert size(thetas, 1) == n_total
 
-    println("Simulating $n_total draws on $(nthreads()) threads...")
-    println("  n_stars_min=$n_stars_min  n_stars_max=$n_stars_max")
-    println("  n_params=$n_params  n_rp_bins=$n_rp_bins")
-
-    # Allocate output arrays
     out_theta    = Matrix{Float64}(undef, n_total, n_params)
     out_planets  = Matrix{Float64}(undef, n_total, n_rp_bins)
     out_comp     = Matrix{Float64}(undef, n_total, n_flat)
@@ -382,16 +316,13 @@ function main()
     out_nstars   = Matrix{Float64}(undef, n_total, 1)
     out_nplanets = Matrix{Float64}(undef, n_total, 1)
 
-    # Progress tracking
     progress = Threads.Atomic{Int}(0)
     t0 = time()
 
     @threads for i in 1:n_total
         rng = MersenneTwister(seed + i)
-
         theta = thetas[i, :]
 
-        # Draw n_stars log-uniformly (or fixed if min == max)
         if n_stars_min == n_stars_max
             n_stars = n_stars_min
         else
@@ -399,14 +330,10 @@ function main()
             n_stars = min(round(Int, exp(log_n)), n_stars_total)
         end
 
-        # Random star selection
         star_mask = falses(n_stars_total)
         selected = randperm(rng, n_stars_total)[1:n_stars]
-        for s in selected
-            star_mask[s] = true
-        end
+        for s in selected; star_mask[s] = true; end
 
-        # Output buffers (thread-local via the loop)
         hist_buf     = zeros(Float64, n_rp_bins)
         comp_buf     = zeros(Float64, n_flat)
         comp_std_buf = zeros(Float64, n_flat)
@@ -436,20 +363,120 @@ function main()
     end
 
     elapsed = time() - t0
-    println("Simulation complete in $(round(elapsed/60, digits=1)) minutes")
-    println("  $(round(n_total/elapsed, digits=1)) sims/sec")
+    println("  Done in $(round(elapsed/60, digits=1)) min ($(round(n_total/elapsed, digits=1)) sims/sec)")
 
-    println("Saving to $outpath...")
-    npzwrite(outpath, Dict(
+    return Dict(
         "theta"      => out_theta,
         "x_planets"  => out_planets,
         "x_comp"     => out_comp,
         "x_comp_std" => out_comp_std,
         "n_stars"    => out_nstars,
         "n_planets"  => out_nplanets,
-    ))
+    )
+end
 
-    println("Done. Output shape: ($n_total, $n_params) thetas, ($n_total, $n_rp_bins) histograms")
+
+function main()
+    if length(ARGS) < 1
+        println("Usage: julia --project=. -t auto simulate_training.jl configs/6param.json [output_dir]")
+        println("  configs/6param.json  — run config (paths, sample sizes, seed)")
+        println("  output_dir           — where to write NPZ files (default: current directory)")
+        println("Reads model definition (priors, architecture) from model_configs.json")
+        println("Writes: {output_dir}/{model}_train.npz and {output_dir}/{model}_val.npz")
+        exit(1)
+    end
+
+    run_cfg_path = ARGS[1]
+    output_dir   = length(ARGS) >= 2 ? ARGS[2] : "."
+
+    # ── Load the run config (paths, sample sizes) ────────────────────────────
+    run_cfg = JSON.parsefile(run_cfg_path)
+    model_name    = run_cfg["model"]
+    stellar_fname = run_cfg["stellar_fname"]
+    comp_fname    = run_cfg["comp_fname"]
+    n_train       = Int(run_cfg["n_train"])
+    n_val         = Int(run_cfg["n_val"])
+    seed          = Int(get(run_cfg, "seed", 42))
+
+    # ── Load model definition (priors, architecture) from model_configs.json ─
+    # Look for model_configs.json next to this script
+    script_dir   = dirname(abspath(@__FILE__))
+    mc_path      = joinpath(script_dir, "model_configs.json")
+    mc           = JSON.parsefile(mc_path)
+    model_def    = mc["models"][model_name]
+    param_order  = String.(mc["param_order"])
+    priors       = mc["priors"]
+    defaults     = mc["defaults"]
+    sigma_max    = Float64(mc["sigma_max"])
+    bin_edges    = mc["rp_bin_edges"]
+
+    free_param_names = String.(model_def["free_params"])
+    rp_bin_edges     = Float64.(bin_edges[model_def["rp_bins"]])
+
+    prior_lower = Float64[priors[p][1] for p in free_param_names]
+    prior_upper = Float64[priors[p][2] for p in free_param_names]
+
+    fixed = Dict{String,Float64}()
+    for p in param_order
+        if !(p in free_param_names)
+            fixed[p] = Float64(defaults[p])
+        end
+    end
+
+    n_stars_min = Int(model_def["n_stars_min"])
+    n_stars_max = Int(model_def["n_stars_max"])
+
+    println("=" ^ 60)
+    println("Model:        $model_name")
+    println("Free params:  $free_param_names")
+    println("n_train:      $n_train")
+    println("n_val:        $n_val")
+    println("n_stars:      [$n_stars_min, $n_stars_max]")
+    println("=" ^ 60)
+
+    # ── Load data ────────────────────────────────────────────────────────────
+    println("Loading completeness from $comp_fname...")
+    comp_f64, c_pers, c_radii = load_completeness(comp_fname)
+    comp = Float32.(comp_f64)
+    n_stars_total, n_per, n_rad = size(comp)
+    n_flat = n_per * n_rad
+
+    comp_for_flat = permutedims(comp, (1, 3, 2))
+    comp_flat     = reshape(comp_for_flat, n_stars_total, n_flat)
+    comp_sq_flat  = comp_flat .^ 2
+
+    println("Loading stellar catalog from $stellar_fname...")
+    n_stars_cat = count_stars(stellar_fname)
+    @assert n_stars_cat == n_stars_total "Star count mismatch: catalog=$n_stars_cat, completeness=$n_stars_total"
+
+    if n_stars_max > n_stars_total
+        n_stars_max = n_stars_total
+    end
+
+    shared_args = (
+        prior_lower, prior_upper, rp_bin_edges, sigma_max,
+        n_stars_min, n_stars_max, n_stars_total,
+        free_param_names, fixed,
+        comp, comp_flat, comp_sq_flat, c_radii, c_pers,
+    )
+
+    mkpath(output_dir)
+    train_path = joinpath(output_dir, "$(model_name)_train.npz")
+    val_path   = joinpath(output_dir, "$(model_name)_val.npz")
+
+    # ── Training set ─────────────────────────────────────────────────────────
+    println("\nGenerating training set ($n_train samples)...")
+    train_data = run_simulation(n_train, 1, seed, shared_args...)
+    npzwrite(train_path, train_data)
+    println("Saved $train_path")
+
+    # ── Validation set ───────────────────────────────────────────────────────
+    println("\nGenerating validation set ($n_val samples)...")
+    val_data = run_simulation(n_val, 1, seed + 100_000, shared_args...)
+    npzwrite(val_path, val_data)
+    println("Saved $val_path")
+
+    println("\nDone.")
 end
 
 main()

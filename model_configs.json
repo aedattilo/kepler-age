@@ -1,0 +1,87 @@
+{
+  "_comment": "Single source of truth for all model definitions. Edit priors, defaults, and architecture here. Read by both Python (model_configs.py) and Julia (simulate_training.jl).",
+
+  "param_order": ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"],
+
+  "defaults": {
+    "_comment": "Fixed values used for parameters not free in a given model. From 6-param all-FGK Berger fit.",
+    "w0":       0.53,
+    "mu_se":    1.32,
+    "mu_sn":    2.55,
+    "sigma_se": 0.29,
+    "sigma_sn": 0.48,
+    "occ_rate": 1.80
+  },
+
+  "priors": {
+    "_comment": "Uniform prior bounds [lower, upper] for each parameter.",
+    "w0":       [0.05, 0.95],
+    "mu_se":    [0.80, 1.80],
+    "mu_sn":    [1.80, 3.50],
+    "sigma_se": [0.05, 0.75],
+    "sigma_sn": [0.05, 0.75],
+    "occ_rate": [1.00, 2.50]
+  },
+
+  "sigma_max": 0.10,
+
+  "rp_bin_edges": {
+    "_comment": "Radius histogram bin edges in Earth radii. 'fine' used by all models except '2param'.",
+    "fine": [1.0, 1.096825, 1.203025, 1.319508, 1.447269, 1.587401, 1.741101, 1.909683,
+             2.094588, 2.297397, 2.519842, 2.763826, 3.031433, 3.324952, 3.646890, 4.0],
+    "gap":  [1.0, 1.8, 4.0]
+  },
+
+  "models": {
+    "2param": {
+      "_comment": "Simplest model: gap fraction and overall rate only.",
+      "free_params":  ["w0", "occ_rate"],
+      "rp_bins":      "gap",
+      "summary_cls":  "gap",
+      "cf_depth":     4,
+      "output_dim":   16,
+      "n_stars_min":  1000,
+      "n_stars_max":  91000
+    },
+    "3param": {
+      "_comment": "Adds sub-Neptune peak location.",
+      "free_params":  ["w0", "mu_sn", "occ_rate"],
+      "rp_bins":      "fine",
+      "summary_cls":  "dense",
+      "cf_depth":     6,
+      "output_dim":   24,
+      "n_stars_min":  1000,
+      "n_stars_max":  91000
+    },
+    "4param": {
+      "_comment": "Adds super-Earth peak location.",
+      "free_params":  ["w0", "mu_se", "mu_sn", "occ_rate"],
+      "rp_bins":      "fine",
+      "summary_cls":  "dense",
+      "cf_depth":     8,
+      "output_dim":   32,
+      "n_stars_min":  10000,
+      "n_stars_max":  91000
+    },
+    "5param": {
+      "_comment": "Adds sub-Neptune width.",
+      "free_params":  ["w0", "mu_se", "mu_sn", "sigma_sn", "occ_rate"],
+      "rp_bins":      "fine",
+      "summary_cls":  "dense",
+      "cf_depth":     12,
+      "output_dim":   48,
+      "n_stars_min":  10000,
+      "n_stars_max":  91000
+    },
+    "6param": {
+      "_comment": "Full model: all gap and peak parameters free.",
+      "free_params":  ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"],
+      "rp_bins":      "fine",
+      "summary_cls":  "dense",
+      "cf_depth":     16,
+      "output_dim":   64,
+      "n_stars_min":  80000,
+      "n_stars_max":  91000
+    }
+  }
+}
