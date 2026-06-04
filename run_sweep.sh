@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# run_sweep.sh — N_stars sweep + plotting for cluster execution.
+# run_sweep.sh — Train models + N_stars evaluation sweep + plotting.
+#
+# Train-once, evaluate-many: trains one model per model variant with variable
+# n_stars and occ_rate free, then evaluates recovery at each fixed n_stars.
 #
 # USAGE:
 #   ./run_sweep.sh                          # Run full sweep then plot
 #   ./run_sweep.sh --models 4param 5param   # Run subset of models
 #   ./run_sweep.sh --plot-only              # Just re-plot existing results
-#
-# This script runs train_nstars_sweep.py (Step 1) and plot_nstars_sweep.py
-# (Step 2) from run_pipeline.sh as a standalone job suitable for a cluster.
-# Write your own SLURM wrapper around this script.
-#
-# Example SLURM usage:
-#   sbatch --cpus-per-task=16 --mem=64G --time=24:00:00 my_sweep.slurm
-#   # where my_sweep.slurm calls: ./run_sweep.sh
 
 set -euo pipefail
 
@@ -24,7 +19,6 @@ STELLAR=stellarCatalogs/dr25-berger-lu-bouma-merged.csv
 COMP=completeness/out20260429_merged_25x25_stack.fits.gz
 
 SWEEP_DIR=sweeps/nstars_sweep
-OCC_RATE=1.8
 N_STARS_LIST=(500 1000 2000 5000 10000 20000 50000 90000)
 SWEEP_MODELS=(2param 3param 4param 5param 6param)
 SWEEP_TRAIN_FRACTION=0.50
@@ -57,10 +51,6 @@ while [[ $# -gt 0 ]]; do
             SWEEP_DIR="$2"
             shift 2
             ;;
-        --occ-rate)
-            OCC_RATE="$2"
-            shift 2
-            ;;
         --train-fraction)
             SWEEP_TRAIN_FRACTION="$2"
             shift 2
@@ -76,7 +66,7 @@ while [[ $# -gt 0 ]]; do
         *)
             echo "Unknown argument: $1"
             echo "Usage: $0 [--plot-only] [--models M1 M2 ...] [--sweep-dir DIR]"
-            echo "          [--occ-rate R] [--train-fraction F] [--epochs N] [--data-dir DIR]"
+            echo "          [--train-fraction F] [--epochs N] [--data-dir DIR]"
             exit 1
             ;;
     esac
@@ -104,36 +94,49 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 1: Sweep
+# Step 1: Train each model
 # ---------------------------------------------------------------------------
 
 if [[ "$PLOT_ONLY" == false ]]; then
     echo ""
     echo "============================================================"
-    echo " N_stars sweep"
+    echo " N_stars sweep (train-once, evaluate-many)"
     echo "   models:         ${SWEEP_MODELS[*]}"
     echo "   n_stars:        ${N_STARS_LIST[*]}"
-    echo "   occ_rate:       $OCC_RATE"
     echo "   train_fraction: $SWEEP_TRAIN_FRACTION"
     echo "   epochs:         $SWEEP_EPOCHS"
     echo "   output:         $SWEEP_DIR"
     echo "============================================================"
 
-    SWEEP_ARGS=(
-        "$STELLAR" "$COMP" "$SWEEP_DIR"
-        --occ_rate "$OCC_RATE"
-        --n_stars "${N_STARS_LIST[@]}"
-        --models "${SWEEP_MODELS[@]}"
-        --train_fraction "$SWEEP_TRAIN_FRACTION"
-        --epochs "$SWEEP_EPOCHS"
-        --n_test "$N_TEST"
-        --n_post "$N_POST"
-    )
-    if [[ -n "$DATA_DIR" ]]; then
-        SWEEP_ARGS+=(--data_dir "$DATA_DIR")
-    fi
+    for MODEL in "${SWEEP_MODELS[@]}"; do
+        MODEL_DIR="$SWEEP_DIR/$MODEL"
 
-    python train_nstars_sweep.py "${SWEEP_ARGS[@]}"
+        # Skip if model already trained
+        if [[ -f "$MODEL_DIR/model.keras" ]]; then
+            echo "[SKIP] $MODEL — already trained"
+        else
+            echo ""
+            echo "--- Training $MODEL ---"
+            TRAIN_ARGS=(
+                "$STELLAR" "$COMP" "$MODEL" "$MODEL_DIR"
+                --train_fraction "$SWEEP_TRAIN_FRACTION"
+                --epochs "$SWEEP_EPOCHS"
+            )
+            if [[ -n "$DATA_DIR" ]]; then
+                TRAIN_ARGS+=(--data_dir "$DATA_DIR")
+            fi
+            python train.py "${TRAIN_ARGS[@]}"
+        fi
+
+        # Evaluate at each n_stars
+        echo ""
+        echo "--- Evaluating $MODEL ---"
+        python eval_nstars.py \
+            "$STELLAR" "$COMP" "$MODEL_DIR" "$SWEEP_DIR" \
+            --n_stars "${N_STARS_LIST[@]}" \
+            --n_test "$N_TEST" \
+            --n_post "$N_POST"
+    done
 fi
 
 # ---------------------------------------------------------------------------

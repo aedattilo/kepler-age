@@ -39,7 +39,6 @@ AGE_POSTERIOR_DIR=""
 
 # Sweep settings
 SWEEP_DIR=sweeps/nstars_sweep
-OCC_RATE=1.8
 N_STARS_LIST="500 1000 2000 5000 10000 20000 50000 90000"
 SWEEP_MODELS="2param 3param 4param 5param 6param"
 SWEEP_TRAIN_FRACTION=0.50   # fraction of each model's production n_train
@@ -52,7 +51,7 @@ SWEEP_EPOCHS=1000
 PROD_MODEL=5param
 # ─────────────────────────────────────────────────────────────────────
 
-PROD_PREFIX=runs/production
+PROD_DIR=runs/production_${PROD_MODEL}
 PROD_EPOCHS=5000
 PROD_BATCH=512
 
@@ -84,22 +83,18 @@ run_step() {
 }
 
 # ---------------------------------------------------------------------------
-# Step 1: N_stars sweep
+# Step 1: N_stars sweep — train + evaluate all model variants
 # ---------------------------------------------------------------------------
 if run_step 1; then
     echo ""
     echo "============================================================"
-    echo " STEP 1: N_stars sweep (trains ${SWEEP_MODELS} at each n_stars)"
-    echo " To parallelize: open 5 terminals and pass --models 2param,"
-    echo " --models 3param, etc. to train_nstars_sweep.py directly."
+    echo " STEP 1: N_stars sweep (train each model, evaluate at each n_stars)"
     echo "============================================================"
     # shellcheck disable=SC2086
-    python train_nstars_sweep.py \
-        "$STELLAR" "$COMP" "$SWEEP_DIR" \
-        --occ_rate "$OCC_RATE" \
-        --n_stars $N_STARS_LIST \
+    ./run_sweep.sh \
         --models $SWEEP_MODELS \
-        --train_fraction "$SWEEP_TRAIN_FRACTION" \
+        --sweep-dir "$SWEEP_DIR" \
+        --train-fraction "$SWEEP_TRAIN_FRACTION" \
         --epochs "$SWEEP_EPOCHS"
 
     echo ""
@@ -127,18 +122,12 @@ fi
 if run_step 3; then
     echo ""
     echo "=== STEP 3: Train production model ($PROD_MODEL) ==="
-    python occ_model.py \
-        "$STELLAR" "$COMP" \
-        "$PROD_PREFIX" "$PROD_MODEL" \
-        "$PROD_EPOCHS" "$PROD_BATCH"
+    python train.py \
+        "$STELLAR" "$COMP" "$PROD_MODEL" "$PROD_DIR" \
+        --epochs "$PROD_EPOCHS" \
+        --batch_size "$PROD_BATCH"
 fi
 
-# Resolve run directory (occ_model.py appends _<model>_<cf>_<dim>_<epochs>)
-PROD_DIR=$(ls -d "${PROD_PREFIX}_${PROD_MODEL}"_* 2>/dev/null | sort | tail -1)
-if [[ -z "$PROD_DIR" ]]; then
-    echo "ERROR: cannot find production run directory under ${PROD_PREFIX}_${PROD_MODEL}_*"
-    exit 1
-fi
 echo "Production model directory: $PROD_DIR"
 
 # ---------------------------------------------------------------------------

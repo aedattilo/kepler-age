@@ -1,9 +1,8 @@
 """
-Plot diagnostics for all runs produced by train_nstars_sweep.py.
+Plot diagnostics for all runs produced by eval_nstars.py.
 
 For each run directory, saves per-run diagnostic plots (if not already present):
     recovery.png    — true vs posterior-median scatter with 68%/95% CI
-    sbc_ranks.png   — rank histograms (should be flat)
     sbc_ecdf.png    — rank ECDF (should follow the diagonal)
 
 Also saves a summary comparison plot across all runs:
@@ -340,7 +339,7 @@ def plot_per_param_summary(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Plot n_stars sweep results.")
-    parser.add_argument("sweep_dir", help="Directory produced by train_nstars_sweep.py")
+    parser.add_argument("sweep_dir", help="Directory produced by eval_nstars.py")
     parser.add_argument("--metric", default="width68", choices=VALID_METRICS)
     parser.add_argument(
         "--n_old",
@@ -409,7 +408,6 @@ if __name__ == "__main__":
         post_samples = data["post_samples"]
         n_planets = data["n_planets"]
         n_stars_val = int(data["n_stars_val"]) if "n_stars_val" in data else None
-        occ_rate = float(data["occ_rate"]) if "occ_rate" in data else None
 
         # Infer n_stars from directory name if not stored
         if n_stars_val is None:
@@ -428,13 +426,6 @@ if __name__ == "__main__":
             with open(config_path) as _f:
                 cfg = json.load(_f)
             raw_labels = cfg["theta_labels"]
-            # In sweep runs occ_rate is fixed at one value, so the network
-            # never sees variation in eta — exclude it from all metrics and plots.
-            if "sweep_occ_rate" in cfg and "occ_rate" in raw_labels:
-                drop = raw_labels.index("occ_rate")
-                raw_labels = [p for p in raw_labels if p != "occ_rate"]
-                true_theta = np.delete(true_theta, drop, axis=1)
-                post_samples = np.delete(post_samples, drop, axis=2)
             param_labels = [PARAM_DISPLAY.get(p, p) for p in raw_labels]
         else:
             n_params = true_theta.shape[1]
@@ -443,7 +434,6 @@ if __name__ == "__main__":
 
         title = (
             f"{MODEL_LABELS[matched_model]}  n_stars={n_stars_val}"
-            + (f"  occ_rate={occ_rate:.2f}" if occ_rate is not None else "")
             + f"  mean_npl={mean_n_planets:.0f}"
         )
 

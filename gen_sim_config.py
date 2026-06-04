@@ -7,10 +7,10 @@ Single model (production training):
     python gen_sim_config.py single <model_name> <stellar_fname> <comp_fname> <outfile>
         [--validation] [--n_stars_max N] [--seed 42]
 
-Sweep (all model × n_stars combos):
+Sweep (one config per model, variable n_stars):
     python gen_sim_config.py sweep <stellar_fname> <comp_fname> <config_dir>
-        [--models 2param 3param ...] [--n_stars 500 1000 ...]
-        [--train_fraction 0.50] [--occ_rate 1.8] [--seed 42]
+        [--models 2param 3param ...] [--n_stars_max N]
+        [--train_fraction 0.50] [--seed 42]
 
 Examples
 --------
@@ -52,8 +52,9 @@ def _fixed_params_for_sim(cfg, extra_fixed=None):
     return fixed
 
 
-def make_single_config(cfg, comp_fname, stellar_fname, n_stars_max_override, seed,
-                       validation=False):
+def make_single_config(
+    cfg, comp_fname, stellar_fname, n_stars_max_override, seed, validation=False
+):
     """Build a config dict for a single production training/validation set."""
     n_repeats = cfg["n_repeats"]
     if validation:
@@ -81,9 +82,20 @@ def make_single_config(cfg, comp_fname, stellar_fname, n_stars_max_override, see
     }
 
 
-def make_sweep_config(cfg, comp_fname, stellar_fname, n_stars_val,
-                      train_fraction, occ_rate, seed, is_val=False):
-    """Build a config dict for one sweep (model, n_stars) combo."""
+def make_sweep_config(
+    cfg,
+    comp_fname,
+    stellar_fname,
+    n_stars_max_override,
+    train_fraction,
+    seed,
+    is_val=False,
+):
+    """Build a config dict for one sweep model (variable n_stars, occ_rate free).
+
+    This generates a single training set per model with variable n_stars,
+    matching the train-once-evaluate-many sweep approach.
+    """
     prod_n_train = cfg["n_train"]
     sweep_n_train = max(1024, 2 ** int(np.log2(prod_n_train * train_fraction)))
     n_reps = cfg["n_repeats"]
@@ -94,30 +106,17 @@ def make_sweep_config(cfg, comp_fname, stellar_fname, n_stars_val,
     else:
         n_unique = sweep_n_train // n_reps
 
-    # For sweeps, occ_rate is fixed — remove it from the prior bounds
-    # and add it to fixed_params so Julia uses it for simulation but
-    # doesn't include it in the output theta.
-    theta_labels = list(cfg["theta_labels"])
-    prior_lower = cfg["prior_lower"].tolist()
-    prior_upper = cfg["prior_upper"].tolist()
-
-    extra_fixed = {}
-    if "occ_rate" in theta_labels:
-        idx = theta_labels.index("occ_rate")
-        theta_labels.pop(idx)
-        prior_lower.pop(idx)
-        prior_upper.pop(idx)
-        extra_fixed["occ_rate"] = occ_rate
+    n_stars_max = n_stars_max_override or cfg.get("n_stars_max") or 91_000
 
     return {
-        "prior_lower": prior_lower,
-        "prior_upper": prior_upper,
-        "free_params": theta_labels,
-        "fixed_params": _fixed_params_for_sim(cfg, extra_fixed),
+        "prior_lower": cfg["prior_lower"].tolist(),
+        "prior_upper": cfg["prior_upper"].tolist(),
+        "free_params": cfg["theta_labels"],
+        "fixed_params": _fixed_params_for_sim(cfg),
         "rp_bin_edges": cfg["rp_bin_edges"].tolist(),
         "sigma_max": cfg["fixed_params"].get("sigma_max", 0.10),
-        "n_stars_min": n_stars_val,
-        "n_stars_max": n_stars_val,
+        "n_stars_min": cfg["n_stars_min"],
+        "n_stars_max": n_stars_max,
         "n_samples": n_unique,
         "n_repeats": n_reps,
         "comp_fname": comp_fname,
@@ -145,12 +144,16 @@ if __name__ == "__main__":
     p_sweep.add_argument("stellar_fname")
     p_sweep.add_argument("comp_fname")
     p_sweep.add_argument("config_dir", help="Output directory for config JSONs")
-    p_sweep.add_argument("--models", nargs="+", default=MODEL_ORDER,
-                         choices=MODEL_ORDER)
-    p_sweep.add_argument("--n_stars", type=int, nargs="+",
-                         default=[500, 1000, 2000, 5000, 10000, 20000, 50000, 90000])
+    p_sweep.add_argument(
+        "--models", nargs="+", default=MODEL_ORDER, choices=MODEL_ORDER
+    )
+    p_sweep.add_argument(
+        "--n_stars_max",
+        type=int,
+        default=None,
+        help="Override max n_stars (default: from model config)",
+    )
     p_sweep.add_argument("--train_fraction", type=float, default=0.50)
-    p_sweep.add_argument("--occ_rate", type=float, default=1.8)
     p_sweep.add_argument("--seed", type=int, default=42)
 
     args = parser.parse_args()
@@ -158,8 +161,12 @@ if __name__ == "__main__":
     if args.mode == "single":
         cfg = MODELS[args.model_name]
         out = make_single_config(
-            cfg, args.comp_fname, args.stellar_fname,
-            args.n_stars_max, args.seed, args.validation,
+            cfg,
+            args.comp_fname,
+            args.stellar_fname,
+            args.n_stars_max,
+            args.seed,
+            args.validation,
         )
         with open(args.outfile, "w") as f:
             json.dump(out, f, indent=2)
@@ -177,21 +184,22 @@ if __name__ == "__main__":
 
         for model_name in args.models:
             cfg = MODELS[model_name]
-            for n_stars_val in args.n_stars:
-                for is_val, suffix in [(False, "train"), (True, "val")]:
-                    out = make_sweep_config(
-                        cfg, args.comp_fname, args.stellar_fname,
-                        n_stars_val, args.train_fraction, args.occ_rate,
-                        args.seed, is_val=is_val,
-                    )
-                    fname = f"{model_name}_{n_stars_val:05d}_{suffix}.json"
-                    path = os.path.join(args.config_dir, fname)
-                    with open(path, "w") as f:
-                        json.dump(out, f, indent=2)
-                    count += 1
+            for is_val, suffix in [(False, "train"), (True, "val")]:
+                out = make_sweep_config(
+                    cfg,
+                    args.comp_fname,
+                    args.stellar_fname,
+                    args.n_stars_max,
+                    args.train_fraction,
+                    args.seed,
+                    is_val=is_val,
+                )
+                fname = f"{model_name}_{suffix}.json"
+                path = os.path.join(args.config_dir, fname)
+                with open(path, "w") as f:
+                    json.dump(out, f, indent=2)
+                count += 1
 
         print(f"Wrote {count} configs to {args.config_dir}/")
         print(f"  models:  {args.models}")
-        print(f"  n_stars: {args.n_stars}")
         print(f"  train_fraction: {args.train_fraction}")
-        print(f"  occ_rate: {args.occ_rate}")

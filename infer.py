@@ -18,7 +18,7 @@ stellar_fname   CSV of master stellar catalog (same file used for training).
 comp_fname      FITS completeness cube (same file used for training).
 planet_fname    CSV of detected planets.  Must have a column that identifies
                 the host star (matched against the stellar catalog).
-model_dir       Directory produced by occ_model.py (contains model.keras and
+model_dir       Directory produced by train.py (contains model.keras and
                 config.json).
 
 Optional arguments
@@ -462,13 +462,13 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     # ------------------------------------------------------------------
-    # Load config saved by occ_model.py
+    # Load config saved by train.py
     # ------------------------------------------------------------------
     config_path = os.path.join(args.model_dir, "config.json")
     if not os.path.exists(config_path):
         sys.exit(
             f"config.json not found in {args.model_dir}. "
-            "Re-run occ_model.py with the latest code to generate it."
+            "Re-run train.py with the latest code to generate it."
         )
     with open(config_path) as f:
         cfg = json.load(f)

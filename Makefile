@@ -3,7 +3,8 @@ SRC = exoplanet_simulator.py \
       summary_network.py sbc.py sbc_gap.py sbc_sandbox.py \
       plot_recovery_gap.py plot_recovery_sandbox.py \
       train_occ_rate_sweep.py plot_occ_rate_sweep.py \
-      train_nstars_sweep.py plot_nstars_sweep.py \
+      train.py eval_nstars.py plot_nstars_sweep.py \
+      gen_sim_config.py \
       infer.py mc_age_cut.py \
       power_analysis.py
 

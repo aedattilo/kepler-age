@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# gen_sweep_data.sh — Generate all sweep training/validation NPZ files with Julia.
+# gen_sweep_data.sh — Generate sweep training/validation NPZ files with Julia.
 #
 # USAGE:
 #   # 1. Generate configs (Python)
 #   python gen_sim_config.py sweep stellarCatalogs/dr25-berger-lu-bouma-merged.csv \
 #       completeness/out20260429_merged_25x25_stack.fits.gz sweep_configs/
 #
-#   # 2. Run Julia over all configs
+#   # 2. Run Julia over all configs (one train + one val per model)
 #   ./gen_sweep_data.sh sweep_configs/ sweep_data/
 #
 # Each config JSON produces one NPZ file. Existing NPZ files are skipped.
-# The output directory mirrors the config naming:
-#   sweep_data/2param_00500_train.npz
-#   sweep_data/2param_00500_val.npz
+# The output directory contains:
+#   sweep_data/2param_train.npz
+#   sweep_data/2param_val.npz
+#   sweep_data/3param_train.npz
 #   ...
 
 set -euo pipefail
