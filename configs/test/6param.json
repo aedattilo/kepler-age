@@ -11,12 +11,3 @@
 
   "seed": 42
 }
-
-
-python train.py \
-stellarCatalogs/dr25-berger-lu-bouma-merged.csv \
-completeness/out20260429_merged_25x25_stack.fits.gz \
-6param runs/test_6param \
---data_dir data/test \
---epochs 10 \
---batch_size 100
