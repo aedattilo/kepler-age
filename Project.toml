@@ -1,0 +1,7 @@
+[deps]
+CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+NPZ = "15e1cf62-19b3-5cfa-8e77-841668bca605"
+Sobol = "ed01d8cd-4d21-5b2a-85b4-cc3bdc58bad4"
