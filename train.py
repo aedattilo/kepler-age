@@ -1,21 +1,20 @@
 """
-Train a BayesFlow NPE model for exoplanet occurrence rate inference.
+Train a BayesFlow NPE model using the JAX backend.
 
-Trains a single model variant from model_configs.py using either
-pre-generated NPZ data or on-the-fly Python simulation.
+Identical to train.py but configured for KERAS_BACKEND=jax, which uses
+XLA compilation for significantly faster CPU training.
 
 Usage
 -----
-    python train.py <stellar_fname> <comp_fname> <model_name> <out_dir>
-        [--data_dir DIR]         # NPZ files: {model}_train.npz / _val.npz
-        [--train_fraction 1.0]   # fraction of model config's n_train
+    python train_jax.py <stellar_fname> <comp_fname> <model_name> <out_dir>
+        [--data_dir DIR]
         [--epochs 500] [--batch_size 1024]
 
 Output
 ------
     <out_dir>/
         model.keras    — trained weights
-        config.json    — model metadata (for downstream scripts)
+        config.json    — model metadata
         loss.png       — training/validation loss curves
         checkpoints/   — Keras checkpoint files
         tb/            — TensorBoard logs
@@ -30,24 +29,27 @@ from typing import Any, Dict
 import numpy as np
 import matplotlib.pyplot as plt
 
-# Thread / backend config (must come before keras/tensorflow imports)
-num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 4))
+# Thread / backend config (must come before keras imports)
+num_cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", 8))
 os.environ["OMP_NUM_THREADS"] = str(num_cpus)
 os.environ["MKL_NUM_THREADS"] = str(num_cpus)
 os.environ["OPENBLAS_NUM_THREADS"] = str(num_cpus)
 os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
 os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
-os.environ["TF_NUM_INTRAOP_THREADS"] = str(num_cpus)
-os.environ["TF_NUM_INTEROP_THREADS"] = "1"
-os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+# XLA (JAX): enable Eigen multi-threading for CPU
+os.environ["XLA_FLAGS"] = (
+    os.environ.get("XLA_FLAGS", "")
+    + " --xla_cpu_multi_thread_eigen=true"
+    + f" intra_op_parallelism_threads={num_cpus}"
+)
 
 if "KERAS_BACKEND" not in os.environ:
-    os.environ["KERAS_BACKEND"] = "tensorflow"
+    os.environ["KERAS_BACKEND"] = "jax"
 
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from summary_network_jax import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from model_configs import MODELS  # noqa: E402
 import occ_model as om  # noqa: E402
@@ -108,26 +110,18 @@ def build_workflow(
 
 
 def _load_data(data_dir, model_name, split):
-    """Try to load pre-generated data from data_dir.
-
-    Searches for (in order):
-      {model}_{split}.h5, {model}_{split}.npz, {model}_{split}.pkl
-    Returns None if data_dir is None or no file is found.
-    """
+    """Load pre-generated training data (.h5 → .npz → .pkl)."""
     if data_dir is None:
         return None
 
     import pickle
 
-    # HDF5: primary format for large files (no 4GB ZIP limit)
     h5_path = os.path.join(data_dir, f"{model_name}_{split}.h5")
     if os.path.exists(h5_path):
         import h5py
 
         print(f"Loading {split} data from {h5_path}...", flush=True)
         with h5py.File(h5_path, "r") as f:
-            # Julia writes HDF5 in column-major order; transpose to get
-            # (n_samples, n_features) as Python/numpy expects.
             return {
                 "theta": f["theta"][:].T.astype(np.float64),
                 "x_planets": f["x_planets"][:].T.astype(np.float64),
@@ -137,13 +131,11 @@ def _load_data(data_dir, model_name, split):
                 "n_planets": f["n_planets"][:].T.astype(np.float64).reshape(-1, 1),
             }
 
-    # NPZ: legacy Julia/Python format (limited to ~4GB)
     npz_path = os.path.join(data_dir, f"{model_name}_{split}.npz")
     if os.path.exists(npz_path):
         print(f"Loading {split} data from {npz_path}...", flush=True)
         return om.load_sim_npz(npz_path)
 
-    # Pickle: legacy Python format
     long_split = {"train": "training", "val": "validation"}.get(split, split)
     for pattern in [
         f"{model_name}_{split}.pkl",
@@ -158,7 +150,6 @@ def _load_data(data_dir, model_name, split):
             with open(pkl_path, "rb") as f:
                 d = pickle.load(f)
             d.pop("context", None)
-            # Ensure consistent dtypes and shapes
             for key in ["theta", "x_planets", "x_comp", "x_comp_std"]:
                 d[key] = d[key].astype(np.float64)
             d["n_stars"] = d["n_stars"].astype(np.float64).reshape(-1, 1)
@@ -169,28 +160,28 @@ def _load_data(data_dir, model_name, split):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train a BayesFlow NPE model.")
+    parser = argparse.ArgumentParser(
+        description="Train a BayesFlow NPE model (JAX backend)."
+    )
     parser.add_argument("stellar_fname", help="Stellar catalog CSV")
     parser.add_argument("comp_fname", help="Completeness FITS file")
     parser.add_argument("model_name", choices=list(MODELS.keys()), help="Model variant")
     parser.add_argument("out_dir", help="Output directory for trained model")
     parser.add_argument(
-        "--data_dir",
-        default=None,
-        help="Directory of pre-generated NPZ files: {model}_train.npz / _val.npz",
+        "--data_dir", default=None, help="Directory of pre-generated data files"
     )
     parser.add_argument("--epochs", type=int, default=500)
     parser.add_argument("--batch_size", type=int, default=1024)
     args = parser.parse_args()
 
-    cfg = MODELS[args.model_name]
-
+    print(f"Backend:         {keras.backend.backend()}")
     print(f"Model:           {args.model_name}")
     print(f"Output:          {args.out_dir}")
     print(f"Epochs:          {args.epochs}")
     print(f"Batch size:      {args.batch_size}", flush=True)
 
-    # Load catalog and completeness
+    cfg = MODELS[args.model_name]
+
     n_stars_total = om.load_stars(args.stellar_fname)
     completeness, c_pers, c_radii = om.load_completeness(args.comp_fname)
     comp_shape = (len(c_pers), len(c_radii))
@@ -201,7 +192,6 @@ if __name__ == "__main__":
 
     os.makedirs(args.out_dir, exist_ok=True)
 
-    # Build simulator
     sim = ExoplanetSimulator(
         n_stars_total,
         completeness,
@@ -211,7 +201,6 @@ if __name__ == "__main__":
         **cfg["fixed_params"],
     )
 
-    # Load training data
     training_data = _load_data(args.data_dir, args.model_name, "train")
     if training_data is None:
         raise FileNotFoundError(
@@ -230,7 +219,6 @@ if __name__ == "__main__":
         )
     print(f"Validation samples: {len(val_data['theta'])}", flush=True)
 
-    # Save config.json (used by sbc.py, infer.py, eval_nstars.py, etc.)
     config_to_save = {
         "model_name": args.model_name,
         "rp_bin_edges": cfg["rp_bin_edges"].tolist(),
@@ -247,7 +235,6 @@ if __name__ == "__main__":
     with open(os.path.join(args.out_dir, "config.json"), "w") as _f:
         json.dump(config_to_save, _f, indent=2)
 
-    # Build workflow and train
     workflow = build_workflow(
         cfg, sim, args.out_dir, n_stars_total, c_radii, comp_shape
     )
@@ -278,12 +265,10 @@ if __name__ == "__main__":
         verbose=2,
     )
 
-    # Save model
     model_path = os.path.join(args.out_dir, "model.keras")
     workflow.approximator.save(model_path)
     print(f"Model saved to {model_path}", flush=True)
 
-    # Loss curve
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.plot(history.history["loss"], label="train")
     if "val_loss" in history.history:
@@ -291,7 +276,7 @@ if __name__ == "__main__":
         ax.plot(val_epochs, history.history["val_loss"], label="val")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Loss")
-    ax.set_title(f"{args.model_name} — training")
+    ax.set_title(f"{args.model_name} — training (JAX)")
     ax.legend()
     fig.tight_layout()
     fig.savefig(os.path.join(args.out_dir, "loss.png"), dpi=150)
