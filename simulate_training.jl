@@ -38,7 +38,7 @@ function load_completeness(fname::String)
     # FITS is column-major; Python transposes (0,2,1) after reading
     # Julia FITSIO reads in column-major order, so axes are reversed
     # relative to Python's row-major read.
-    data = read(f[1])  # (NRP, NPER, n_stars) in Julia memory layout
+    data = read(f[1])  # (NPER, NRP, n_stars) in Julia memory layout
     hdr = read_header(f[1])
     close(f)
 
@@ -49,9 +49,9 @@ function load_completeness(fname::String)
     # We want comp[star, per, rad] to match Python's probtot[star, per, rad]
     # after its transpose(0,2,1).
     # Python reads (n_stars, NRP, NPER) then transposes to (n_stars, NPER, NRP).
-    # Julia FITSIO gives us (NRP, NPER, n_stars).
-    # So comp[star, per, rad] = data[rad, per, star].
-    comp = permutedims(data, (3, 2, 1))  # (n_stars, n_per, n_rad)
+    # Julia FITSIO gives us (NPER, NRP, n_stars).
+    # So comp[star, per, rad] = data[per, rad, star] → permutedims (3,1,2).
+    comp = permutedims(data, (3, 1, 2))  # (n_stars, n_per, n_rad)
 
     min_per = Float64(hdr["MINPER"])
     max_per = Float64(hdr["MAXPER"])

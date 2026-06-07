@@ -227,12 +227,14 @@ def _write_synthetic_fits(path, comp, c_pers, c_radii):
     # We want disk layout (NRP, NPER, n_stars) in Fortran order.
     # astropy: write array with shape (n_stars, NPER, NRP) in C-order
     # → FITS stores as (NRP, NPER, n_stars) in Fortran order ✓
-    data_for_fits = np.transpose(comp, (0, 1, 2)).astype(np.float32)
-    # Actually: comp is (n_stars, n_per, n_rad).
-    # astropy PrimaryHDU stores C-order array, FITS reverses axes.
-    # So C-order (n_stars, n_per, n_rad) → FITS Fortran (n_rad, n_per, n_stars)
-    # Julia FITSIO reads Fortran → gets (n_rad, n_per, n_stars) in Julia memory
-    # Julia permutedims(data, (3,2,1)) → (n_stars, n_per, n_rad) ✓
+    # comp is (n_stars, n_per, n_rad).
+    # We need the FITS file to match the real completeness layout.
+    # Real layout: astropy reads as (n_stars, n_rad, n_per), then
+    # transpose(0,2,1) → (n_stars, n_per, n_rad).
+    # So we write (n_stars, n_rad, n_per) to astropy, which stores it as
+    # FITS Fortran (n_per, n_rad, n_stars). Julia FITSIO reads as
+    # (n_per, n_rad, n_stars), then permutedims(3,1,2) → (n_stars, n_per, n_rad).
+    data_for_fits = np.transpose(comp, (0, 2, 1)).astype(np.float32)
 
     hdr = pyfits.Header()
     hdr["NPER"] = n_per
@@ -534,7 +536,7 @@ data = read(f[1])
 hdr = read_header(f[1])
 close(f)
 
-comp = permutedims(data, (3, 2, 1))  # (n_stars, n_per, n_rad)
+comp = permutedims(data, (3, 1, 2))  # (n_stars, n_per, n_rad)
 
 n_per = Int(hdr["NPER"])
 n_rad = Int(hdr["NRP"])
