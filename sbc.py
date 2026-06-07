@@ -220,7 +220,7 @@ def run_sbc(workflow, simulator, n_sbc, n_posterior, n_params, seed=42):
         theta_true = sim_data["theta"][0]
         all_true[i] = theta_true
         n_planets[i] = float(sim_data["x_planets"][0].sum())
-        n_stars[i] = float(sim_data["n_stars"][0])
+        n_stars[i] = float(np.squeeze(sim_data["n_stars"][0]))
 
         result = workflow.sample(conditions=sim_data, num_samples=n_posterior)
         posterior = np.array(result["theta"]).reshape(n_posterior, n_params)

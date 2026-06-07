@@ -6,7 +6,7 @@ XLA compilation for significantly faster CPU training.
 
 Usage
 -----
-    python train_jax.py <stellar_fname> <comp_fname> <model_name> <out_dir>
+    python train.py <stellar_fname> <comp_fname> <model_name> <out_dir>
         [--data_dir DIR]
         [--epochs 500] [--batch_size 1024]
 
@@ -38,9 +38,7 @@ os.environ["VECLIB_MAXIMUM_THREADS"] = str(num_cpus)
 os.environ["NUMEXPR_NUM_THREADS"] = str(num_cpus)
 # XLA (JAX): enable Eigen multi-threading for CPU
 os.environ["XLA_FLAGS"] = (
-    os.environ.get("XLA_FLAGS", "")
-    + " --xla_cpu_multi_thread_eigen=true"
-    + f" intra_op_parallelism_threads={num_cpus}"
+    os.environ.get("XLA_FLAGS", "") + " --xla_cpu_multi_thread_eigen=true"
 )
 
 if "KERAS_BACKEND" not in os.environ:
@@ -49,7 +47,7 @@ if "KERAS_BACKEND" not in os.environ:
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network_jax import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
 from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from model_configs import MODELS  # noqa: E402
 import occ_model as om  # noqa: E402
@@ -123,12 +121,20 @@ def _load_data(data_dir, model_name, split):
         print(f"Loading {split} data from {h5_path}...", flush=True)
         with h5py.File(h5_path, "r") as f:
             return {
-                "theta": f["theta"][:].T.astype(np.float64),
-                "x_planets": f["x_planets"][:].T.astype(np.float64),
-                "x_comp": f["x_comp"][:].T.astype(np.float64),
-                "x_comp_std": f["x_comp_std"][:].T.astype(np.float64),
-                "n_stars": f["n_stars"][:].T.astype(np.float64).reshape(-1, 1),
-                "n_planets": f["n_planets"][:].T.astype(np.float64).reshape(-1, 1),
+                "theta": np.ascontiguousarray(f["theta"][:].T, dtype=np.float64),
+                "x_planets": np.ascontiguousarray(
+                    f["x_planets"][:].T, dtype=np.float64
+                ),
+                "x_comp": np.ascontiguousarray(f["x_comp"][:].T, dtype=np.float64),
+                "x_comp_std": np.ascontiguousarray(
+                    f["x_comp_std"][:].T, dtype=np.float64
+                ),
+                "n_stars": np.ascontiguousarray(
+                    f["n_stars"][:].T, dtype=np.float64
+                ).reshape(-1, 1),
+                "n_planets": np.ascontiguousarray(
+                    f["n_planets"][:].T, dtype=np.float64
+                ).reshape(-1, 1),
             }
 
     npz_path = os.path.join(data_dir, f"{model_name}_{split}.npz")
@@ -246,8 +252,8 @@ if __name__ == "__main__":
         keras.callbacks.TensorBoard(log_dir=log_dir, histogram_freq=0),
         keras.callbacks.EarlyStopping(
             monitor="val_loss",
-            patience=30,
-            min_delta=0.0001,
+            patience=100,
+            min_delta=0.00001,
             restore_best_weights=True,
         ),
     ]

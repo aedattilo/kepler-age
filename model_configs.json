@@ -37,7 +37,7 @@
       "_comment": "Simplest model: gap fraction and overall rate only.",
       "free_params":  ["w0", "occ_rate"],
       "rp_bins":      "gap",
-      "summary_cls":  "gap",
+      "summary_cls":  "dense",
       "cf_depth":     4,
       "output_dim":   16,
       "n_stars_min":  1000,
@@ -49,7 +49,7 @@
       "rp_bins":      "fine",
       "summary_cls":  "dense",
       "cf_depth":     6,
-      "output_dim":   24,
+      "output_dim":   32,
       "n_stars_min":  1000,
       "n_stars_max":  91000
     },

@@ -282,26 +282,13 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
     def _build_layers(self):
         self.planet_net = [
             keras.layers.Flatten(),
+            keras.layers.Dense(128, activation="relu"),
             keras.layers.Dense(64, activation="relu"),
-            keras.layers.Dense(32, activation="relu"),
-        ]
-        self.rate_net = [
-            keras.layers.Flatten(),
-            keras.layers.Dense(32, activation="relu"),
-            keras.layers.Dense(16, activation="relu"),
         ]
         self.comp_net = [
             keras.layers.Flatten(),
             keras.layers.Dense(32, activation="relu"),
             keras.layers.Dense(16, activation="relu"),
-        ]
-        self.nstar_layers = [
-            keras.layers.Dense(8, activation="relu"),
-            keras.layers.Dense(8, activation="relu"),
-        ]
-        self.nplanet_layers = [
-            keras.layers.Dense(8, activation="relu"),
-            keras.layers.Dense(8, activation="relu"),
         ]
         self.combined = keras.layers.Concatenate()
         self.layer_norm = keras.layers.LayerNormalization()
@@ -349,30 +336,20 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
         x_rate = x_planets_raw / (n_stars_expanded + 1.0)
         planets_anscombe = 2.0 * keras.ops.sqrt(x_planets_raw + 0.375)
         idem = keras.ops.log1p(x_rate / (comp_expanded + 1e-6))
-        planets = keras.ops.concatenate([planets_anscombe, idem], axis=-1)
+        planets = keras.ops.concatenate(
+            [planets_anscombe, keras.ops.log1p(x_rate), idem], axis=-1
+        )
 
         for layer in self.planet_net:
             planets = layer(planets)
         planet_summary = planets
-
-        rate_per_star = keras.ops.log1p(x_rate * 1e4)
-        for layer in self.rate_net:
-            rate_per_star = layer(rate_per_star)
-        rate_summary = rate_per_star
 
         comp = keras.ops.concatenate([comp_expanded, comp_err_expanded], axis=-1)
         for layer in self.comp_net:
             comp = layer(comp)
         comp_summary = comp
 
-        for layer in self.nstar_layers:
-            n_stars = layer(n_stars)
-        for layer in self.nplanet_layers:
-            n_planets = layer(n_planets)
-
-        combined = self.combined(
-            [planet_summary, comp_summary, rate_summary, n_stars, n_planets]
-        )
+        combined = self.combined([planet_summary, comp_summary, n_stars, n_planets])
         x = self.layer_norm(combined)
         for layer in self.final_mlp:
             x = layer(x)
