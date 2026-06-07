@@ -3,6 +3,36 @@ import numpy as np
 _PARAM_NAMES = ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"]
 
 
+def _build_period_cdf(beta, gamma, P0, n_grid=500):
+    """Build CDF for Howard+2012 period distribution via trapezoidal
+    integration in log-space, matching Julia's simulate_training.jl."""
+    grid = np.exp(np.linspace(np.log(1.0), np.log(500.0), n_grid))
+    pdf = grid**beta * (1 - np.exp(-((grid / P0) ** gamma)))
+    logp = np.log(grid)
+    cdf = np.zeros(n_grid)
+    for i in range(1, n_grid):
+        cdf[i] = cdf[i - 1] + 0.5 * (pdf[i - 1] + pdf[i]) * (logp[i] - logp[i - 1])
+    return grid, cdf
+
+
+# Precompute period CDFs (matches Julia's PCDF_SE / PCDF_SN)
+_PCDF_SE_GRID, _PCDF_SE_CDF = _build_period_cdf(0.26, 2.5, 4.10)
+_PCDF_SN_GRID, _PCDF_SN_CDF = _build_period_cdf(0.17, 1.94, 11.12)
+
+
+def _sample_periods(beta, gamma, P0, n):
+    """Sample n periods from the Howard+2012 distribution."""
+    if beta == 0.26:
+        grid, cdf = _PCDF_SE_GRID, _PCDF_SE_CDF
+    else:
+        grid, cdf = _PCDF_SN_GRID, _PCDF_SN_CDF
+    u = np.random.uniform(0, cdf[-1], n)
+    idx = np.searchsorted(cdf, u)
+    idx = np.clip(idx, 1, len(cdf) - 1)
+    t = (u - cdf[idx - 1]) / (cdf[idx] - cdf[idx - 1] + 1e-30)
+    return grid[idx - 1] + t * (grid[idx] - grid[idx - 1])
+
+
 class ExoplanetSimulator:
 
     def __init__(
@@ -168,22 +198,13 @@ class ExoplanetSimulator:
         # Period distribution from Howard+2012, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
         # SE (1-2 Re): beta=0.26, gamma=2.5, P0=4.10
         # SN (2-4 Re): beta=0.17, gamma=1.94, P0=11.12
-        per = np.geomspace(1.0, 500.0, 50)
         periods = np.empty(total_planets)
 
-        pdf_se = per**0.26 * (1 - np.exp(-((per / 4.10) ** 2.5)))
-        cum_se = np.cumsum(pdf_se)
         if is_se.sum() > 0:
-            periods[is_se] = np.interp(
-                np.random.uniform(cum_se[0], cum_se[-1], is_se.sum()), cum_se, per
-            )
+            periods[is_se] = _sample_periods(0.26, 2.5, 4.10, is_se.sum())
 
-        pdf_sn = per**0.17 * (1 - np.exp(-((per / 11.12) ** 1.94)))
-        cum_sn = np.cumsum(pdf_sn)
         if (~is_se).sum() > 0:
-            periods[~is_se] = np.interp(
-                np.random.uniform(cum_sn[0], cum_sn[-1], (~is_se).sum()), cum_sn, per
-            )
+            periods[~is_se] = _sample_periods(0.17, 1.94, 11.12, (~is_se).sum())
 
         # Apply radius cuts
         mask = (radii > 0.5) & (radii < 22)
