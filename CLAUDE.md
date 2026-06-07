@@ -2,88 +2,75 @@
 
 ## Project Overview
 
-This project measures planet occurrence rates across subsamples of Kepler stars using
-simulation-based Bayesian inference (BayesFlow/NPE). The core goal is to compare
-occurrence rates across stellar subgroups (e.g., by age, temperature) by splitting
-the Kepler catalog into user-defined subsamples and inferring population parameters
-for each. The ultimate scientific deliverable is a plot of **planet radius vs. NPPS**
-(Number of Planets Per Star) for each subsample, compared across subgroups to detect
-shifts in the radius gap.
+Measures planet occurrence rates across subsamples of Kepler stars using
+simulation-based Bayesian inference (BayesFlow/NPE). The scientific goal is to
+compare occurrence rates by stellar age to detect shifts in the radius gap.
 
-## Architecture
-
-- `occ_model.py` — Main entry point. Defines BayesFlow prior/likelihood/meta
-  functions, generates training data (Sobol-sampled), builds and trains the network.
-- `exoplanet_simulator.py` — Forward simulator (`ExoplanetSimulator`). Given
-  population parameters and a stellar context mask, draws a synthetic planet
-  population and returns a radius histogram with completeness information.
-- `summary_network.py` — Custom Keras summary network (`SummaryEncoderDense`).
-  Compresses planet histogram, completeness map, and stellar count into a 32-d
-  embedding for the normalizing flow.
-- `helper_funcs.py` — Utility functions for reshaping BayesFlow simulation
-  dictionaries and computing intrinsic occurrence distributions analytically.
-
-## Parameter Space
-
-Currently inferring 4 parameters: `mu_se`, `mu_sn`, `sigma_se`, `sigma_sn`.
-The full intended model infers 6: add `w0` and `occ_rate`, which are currently
-hardcoded in `exoplanet_simulator.py` (`w0=0.75`, `occ_rate=25.0`). The age/teff
-dependent parameters in `helper_funcs.py` are from an earlier iteration and will
-not be included.
-
-Other hardcoded simulator values:
-- Period distribution: broken power law, P^1.9 below 7.6 days, flat above
-- Radius measurement noise: 2–30% fractional uncertainty, inversely scaled with
-  per-star detection completeness
-
-## From Observed Counts to NPPS
+## Pipeline
 
 ```
-intrinsic planets → × completeness → observed (detected) counts
-NPPS per bin = (observed counts / mean completeness per bin) / N★
+1. simulate_training.jl  →  {model}_train.h5 / _val.h5   (via gen_sweep_data.sh)
+2. train.py              →  runs/{out_dir}/model.keras
+3. sbc.py                →  SBC calibration plots
+4. eval_nstars.py        →  recovery at each n_stars
+5. infer.py              →  posterior on real data
+6. mc_age_cut.py         →  age-split posteriors
 ```
 
-This is approximately what the `idem` channel in the summary network computes.
-`occ_rate` sets the overall normalization and is currently hardcoded; when added
-to the inference, the NPPS curve will itself carry posterior uncertainty.
+## Key Files
 
-## summary_variables Concatenation Order
+- `exoplanet_simulator.py` — forward simulator; draws synthetic planet populations
+- `summary_network.py` — backend-agnostic Keras summary network (`keras.ops` only, no `tf.*`)
+- `occ_model.py` — BayesFlow prior/likelihood/meta functions and data utilities
+- `model_configs.json` — single source of truth for all model priors and architecture
+- `configs/{model}.json` — per-run paths and sample sizes (n_train, n_val, seed)
+- `train.py` — training script; defaults to `KERAS_BACKEND=jax`
 
-Critical for correct slicing in `summary_network.py`:
+## Models
 
+Five variants defined in `model_configs.json`: `2param` through `6param`.
+The 6-parameter model infers `w0`, `mu_se`, `mu_sn`, `sigma_se`, `sigma_sn`, `occ_rate`.
+
+## Summary Network
+
+`SummaryEncoderDense` has five input streams fed to separate encoders:
+- **Shape** (`planets_anscombe`, `idem`): Dense 64→32, encodes histogram shape → w0, mu, sigma
+- **Rate** (`log1p(counts/n_stars * 1e4)`): Dense 32→16, dedicated branch for occ_rate
+- **Completeness** (period-collapsed, resampled to planet bins): Dense 32→16
+- **n_stars** (`log(n_stars + 1)`): Dense 8→8
+- **n_planets** (`log(n_planets + 1)`): Dense 8→8
+
+`summary_variables` concatenation order (critical for correct slicing):
 ```
-[x_planets (16) | x_comp (225) | x_comp_std (225) | n_stars (1) | n_planets (1)]
-= 468 total
+[x_planets (15) | x_comp (625) | x_comp_std (625) | n_stars (1) | n_planets (1)]
+= 1267 total
 ```
+*Note: comp grid is 25×25=625; planet bins are 15 (16 edges) for fine models, 2 for gap.*
 
 ## Training Data
 
-- `training.pkl` / `validation.pkl` — active datasets; loaded if they exist,
-  regenerated if not. Delete to force regeneration.
-- Sobol sampling requires `n_samples` to be a power of 2.
-- Current sizes: 262,144 unique thetas × 2 repeats = 524,288 training; 16,384 validation.
-- Framework: **BayesFlow 2.0**, TensorFlow backend (`KERAS_BACKEND=tensorflow`).
-  Inference network: `bf.networks.CouplingFlow` (depth 16).
+- Format: HDF5 (`.h5`); Julia writes column-major — Python reads with `.T` transpose
+- Generated by: `julia --project=. -t auto simulate_training.jl configs/{model}.json data/`
+- Sizes: 524,288 train / 65,536 val for 6param (configurable in `configs/`)
+- Sobol sampling — n_train must be a power of 2
 
-## Run Naming Convention
+## Backend
 
-`runs/{prefix}_{cf_depth}_{output_dim}_{epochs}/` — e.g. `runs/out0404-sobol_16_32_300/`
+`summary_network.py` uses `keras.ops` and works with any Keras 3 backend.
+`train.py` defaults to `KERAS_BACKEND=jax` (faster CPU training via XLA).
+Override with `KERAS_BACKEND=tensorflow` if JAX is not installed.
 
-Each run directory contains: `loss.png`, `post_dists.png`, `model.keras`, `checkpoints/`, `tb/`
+## Calibration Status
 
-## Known Limitations
-
-- `sigma_se` and `sigma_sn` are hard to constrain from a 16-bin histogram with
-  two overlapping Gaussians. Posterior width is set by the data, not training set size.
-- SBC (simulation-based calibration) has not yet been run and should be completed
-  before applying the model to real data.
+SBC on `production_6param_v2`:
+- `w0`, `occ_rate`: well calibrated
+- `mu_se`, `mu_sn`: overconfident (posteriors too narrow)
+- `sigma_se`, `sigma_sn`: underconfident (posteriors too wide)
 
 ## Workflow
 
-After any code change, always run:
-
+After any code change:
 ```
 make check
 ```
-
 All checks must pass before considering work complete.
