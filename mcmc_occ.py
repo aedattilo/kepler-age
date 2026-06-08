@@ -65,6 +65,28 @@ def _lognormal_cdf_bins(bin_edges, mu, sigma):
     return np.diff(cdf)
 
 
+def _lognormal_cdf_interval(lo, hi, loc_log10, scale_log10):
+    """
+    Probability that a lognormal variable falls in [lo, hi].
+
+    Parameters
+    ----------
+    lo, hi : float
+        Interval bounds in linear space (must be > 0).
+    loc_log10 : float
+        Mean of log10(R).
+    scale_log10 : float
+        Std of log10(R).
+
+    Returns
+    -------
+    float : P(lo <= R < hi)
+    """
+    z_lo = (np.log10(max(lo, 1e-30)) - loc_log10) / (scale_log10 * np.sqrt(2))
+    z_hi = (np.log10(hi) - loc_log10) / (scale_log10 * np.sqrt(2)) if np.isfinite(hi) else 1e10
+    return 0.5 * (erf(z_hi) - erf(z_lo))
+
+
 def _period_pdf_unnorm(per, component):
     """
     Unnormalised period PDF from Howard+2012: df/d(logP) = P^beta * (1 - exp(-(P/P0)^gamma)).
@@ -143,10 +165,26 @@ def precompute_sensitivity(completeness, star_mask):
     return completeness[star_mask].sum(axis=0).astype(np.float64)
 
 
-def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr):
+def precompute_sensitivity_sq(completeness, star_mask):
+    """
+    Sum of squared completeness: C2[k, r] = sum_i comp[i, k, r]^2.
+
+    Used to compute the detection-weighted average completeness per cell,
+    which determines the effective measurement noise level.
+    """
+    comp = completeness[star_mask].astype(np.float64)
+    return (comp ** 2).sum(axis=0)
+
+
+def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr, C2_kr=None,
+                    sigma_min=0.02, sigma_max=0.10):
     """
     Compute the expected number of detected planets in each output radius
     histogram bin, given population parameters and survey sensitivity.
+
+    Integrates the lognormal radius PDF over the completeness grid cells
+    (matching the simulator's np.digitize binning), then applies a measurement
+    noise scatter matrix to account for radius uncertainty before histogramming.
 
     Parameters
     ----------
@@ -155,11 +193,18 @@ def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr):
     rp_bin_edges : array
         Output histogram bin edges (e.g. geomspace(1, 4, 16))
     c_radii : array
-        Completeness grid radius values (used as digitize edges)
+        Completeness grid values used as digitize edges (matching simulator)
     c_pers : array
         Completeness grid period values
     C_kr : array, shape (n_per, n_rad)
         Precomputed sum of completeness over selected stars
+    C2_kr : array, shape (n_per, n_rad), optional
+        Precomputed sum of squared completeness. If provided, measurement
+        noise is applied using detection-weighted effective noise per cell.
+    sigma_min : float
+        Minimum fractional radius noise (at high completeness)
+    sigma_max : float
+        Maximum fractional radius noise (at low completeness)
 
     Returns
     -------
@@ -174,36 +219,110 @@ def expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr):
     occ_rate = theta_dict["occ_rate"]
 
     n_per, n_rad = C_kr.shape
-
-    # --- Radius probabilities on the completeness grid ---
-    # _comp_bin_edges produces len(c_radii)+1 edges → len(c_radii) bins,
-    # matching the completeness grid dimension.
-    comp_r_edges = _comp_bin_edges(c_radii)
-    f_se_r = _lognormal_cdf_bins(comp_r_edges, mu_se, sigma_se)
-    f_sn_r = _lognormal_cdf_bins(comp_r_edges, mu_sn, sigma_sn)
+    n_out = len(rp_bin_edges) - 1
 
     # --- Period probabilities on the completeness grid ---
-    comp_p_edges = _comp_bin_edges(c_pers)
-    g_se_k = _period_cdf_bins(comp_p_edges, "se")
-    g_sn_k = _period_cdf_bins(comp_p_edges, "sn")
+    # Match the simulator's np.digitize(periods, c_pers) clipped to [0, n_per-1]:
+    #   cell 0:        P < c_pers[0]
+    #   cell k:        c_pers[k-1] <= P < c_pers[k]
+    #   cell n_per-1:  P >= c_pers[n_per-2]
+    per_cell_lo = np.concatenate([[1.0], c_pers[:-1]])   # period min is 1.0
+    per_cell_hi = np.concatenate([c_pers[:-1], [500.0]]) # period max is 500.0
+    per_cell_edges = np.concatenate([[1.0], c_pers[:-1], [500.0]])
+    g_se_k = _period_cdf_bins(per_cell_edges, "se")
+    g_sn_k = _period_cdf_bins(per_cell_edges, "sn")
 
-    # --- Expected detections per completeness cell ---
-    # rate[k, r] = occ_rate * C[k,r] * [w0*f_se*g_se + (1-w0)*f_sn*g_sn]
-    se_grid = np.outer(g_se_k, f_se_r)  # (n_per, n_rad)
-    sn_grid = np.outer(g_sn_k, f_sn_r)
-    rate_kr = occ_rate * C_kr * (w0 * se_grid + (1 - w0) * sn_grid)
+    # --- Sensitivity summed over period for each radius cell ---
+    S_se_r = g_se_k @ C_kr  # (n_rad,)
+    S_sn_r = g_sn_k @ C_kr  # (n_rad,)
 
-    # --- Sum over period, then aggregate radius cells into output bins ---
-    rate_r = rate_kr.sum(axis=0)  # (n_rad,)
+    # --- Effective radius edges for each completeness cell ---
+    # Match the simulator's np.digitize(radii, c_radii) clipped to [0, n_rad-1].
+    cell_lo = np.concatenate([[0.0], c_radii[:-1]])
+    cell_hi = np.concatenate([c_radii[:-1], [np.inf]])
 
-    # Map each completeness radius cell to an output histogram bin.
-    n_out = len(rp_bin_edges) - 1
-    lambda_j = np.zeros(n_out)
-    for r_idx in range(n_rad):
-        # Which output bin does this completeness cell centre fall in?
-        j = np.searchsorted(rp_bin_edges, c_radii[r_idx]) - 1
-        if 0 <= j < n_out:
-            lambda_j[j] += rate_r[r_idx]
+    # --- Lognormal parameters (log10 space) ---
+    loc_se = np.log10(mu_se)
+    scale_se = np.sqrt(np.log(1 + (sigma_se / mu_se) ** 2)) / np.log(10)
+    loc_sn = np.log10(mu_sn)
+    scale_sn = np.sqrt(np.log(1 + (sigma_sn / mu_sn) ** 2)) / np.log(10)
+
+    # --- Compute detection rate per completeness radius cell ---
+    # rate_r[r] = occ_rate * P(R_true in cell r) * S_component_r[r]
+    # We need the lognormal probability in each cell for SE and SN components.
+    p_se_cells = np.array([
+        _lognormal_cdf_interval(cell_lo[r], cell_hi[r], loc_se, scale_se)
+        for r in range(n_rad)
+    ])
+    p_sn_cells = np.array([
+        _lognormal_cdf_interval(cell_lo[r], cell_hi[r], loc_sn, scale_sn)
+        for r in range(n_rad)
+    ])
+
+    # Detection rate per cell (summed over period via S_r)
+    det_rate_r = occ_rate * (
+        w0 * p_se_cells * S_se_r + (1 - w0) * p_sn_cells * S_sn_r
+    )  # (n_rad,)
+
+    if C2_kr is None:
+        # No noise model: bin detected planets by true radius directly
+        # Assign each cell's rate to the output bins it overlaps
+        lambda_j = np.zeros(n_out)
+        for r in range(n_rad):
+            if det_rate_r[r] == 0:
+                continue
+            for j in range(n_out):
+                lo = max(rp_bin_edges[j], cell_lo[r])
+                hi = min(rp_bin_edges[j + 1], cell_hi[r])
+                if lo >= hi:
+                    continue
+                # Fraction of cell r's lognormal mass that overlaps bin j
+                p_se_overlap = _lognormal_cdf_interval(lo, hi, loc_se, scale_se)
+                p_sn_overlap = _lognormal_cdf_interval(lo, hi, loc_sn, scale_sn)
+                lambda_j[j] += occ_rate * (
+                    w0 * p_se_overlap * S_se_r[r]
+                    + (1 - w0) * p_sn_overlap * S_sn_r[r]
+                )
+        return lambda_j
+
+    # --- With noise: apply scatter matrix ---
+    # Effective noise per radius cell: detection-weighted average completeness
+    # <p_det>_detected = C2_kr / C_kr, then σ_eff = sigma_min + (sigma_max - sigma_min) * (1 - <p_det>)
+    # Average over period (weighted by period PDF × sensitivity)
+    S_total_r = w0 * S_se_r + (1 - w0) * S_sn_r
+    S2_se_r = g_se_k @ C2_kr  # (n_rad,)
+    S2_sn_r = g_sn_k @ C2_kr  # (n_rad,)
+    S2_total_r = w0 * S2_se_r + (1 - w0) * S2_sn_r
+
+    # Detection-weighted mean completeness per radius cell
+    avg_pdet_r = np.where(S_total_r > 0, S2_total_r / S_total_r, 0.0)
+    sigma_noise_r = sigma_min + (sigma_max - sigma_min) * (1 - avg_pdet_r)
+
+    # Representative log-radius for each cell (geometric center)
+    cell_center = np.sqrt(
+        np.where(cell_lo > 0, cell_lo, rp_bin_edges[0]) *
+        np.where(np.isfinite(cell_hi), cell_hi, rp_bin_edges[-1])
+    )
+    log_center = np.log(cell_center)  # natural log for noise model
+
+    # Scatter matrix: T[r, j] = P(R_obs in output bin j | R_true at cell center r)
+    # Noise is Gaussian in log-space: log(R_obs) ~ Normal(log(R_true), sigma_noise)
+    log_bin_edges = np.log(rp_bin_edges)
+    T = np.zeros((n_rad, n_out))
+    for r in range(n_rad):
+        if sigma_noise_r[r] < 1e-10:
+            # No noise: assign to bin containing the center
+            j = np.searchsorted(rp_bin_edges, cell_center[r]) - 1
+            if 0 <= j < n_out:
+                T[r, j] = 1.0
+        else:
+            sig = sigma_noise_r[r]
+            z_edges = (log_bin_edges - log_center[r]) / sig
+            cdf_edges = 0.5 * (1 + erf(z_edges / np.sqrt(2)))
+            T[r, :] = np.diff(cdf_edges)
+
+    # Apply scatter: lambda_j = T^T @ det_rate_r
+    lambda_j = T.T @ det_rate_r
 
     return lambda_j
 
@@ -229,7 +348,8 @@ def log_prior(theta_vec, free_params):
     return 0.0
 
 
-def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr, observed):
+def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr, observed,
+                  C2_kr=None):
     """
     Return a log-probability function for emcee.
 
@@ -241,6 +361,8 @@ def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr
         Fixed parameter values (name -> value)
     rp_bin_edges, c_radii, c_pers, C_kr, observed :
         Passed through to expected_counts / log_likelihood
+    C2_kr : array, optional
+        Sum of squared completeness for measurement noise model.
     """
 
     def log_prob(theta_vec):
@@ -253,7 +375,7 @@ def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr
         for name, val in zip(free_params, theta_vec):
             theta_dict[name] = val
 
-        lam = expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr)
+        lam = expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr, C2_kr=C2_kr)
         ll = log_likelihood(lam, observed)
 
         if not np.isfinite(ll):
@@ -439,6 +561,7 @@ if __name__ == "__main__":
 
     # Precompute survey sensitivity
     C_kr = precompute_sensitivity(completeness, star_mask)
+    C2_kr = precompute_sensitivity_sq(completeness, star_mask)
     print(f"Completeness grid: {C_kr.shape} (period x radius)")
 
     # Observed planet histogram
@@ -450,7 +573,8 @@ if __name__ == "__main__":
 
     # ── Build log-probability ──────────────────────────────────────────
     log_prob_fn = make_log_prob(
-        free_params, fixed, rp_bin_edges, c_radii, c_pers, C_kr, observed
+        free_params, fixed, rp_bin_edges, c_radii, c_pers, C_kr, observed,
+        C2_kr=C2_kr,
     )
 
     # ── Initialise walkers ─────────────────────────────────────────────
