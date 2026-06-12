@@ -4,7 +4,7 @@ MCMC occurrence rate inference for comparison with the SBI/NPE results.
 Computes an explicit Poisson likelihood over the observed planet radius
 histogram, then samples the posterior with emcee.  The forward model
 matches ExoplanetSimulator: two-component lognormal radius distribution,
-Howard+2012 period distribution, per-star detection completeness.
+Dattilo+2023 period distribution, per-star detection completeness.
 
 Usage
 -----
@@ -523,6 +523,11 @@ if __name__ == "__main__":
         default=None,
         help="Number of stars to use (random subsample). Default: all.",
     )
+    parser.add_argument(
+        "--subsample_fname",
+        default=None,
+        help="CSV/TXT of stellar subsample. Stars are matched by --star_id_col.",
+    )
     parser.add_argument("--star_id_col", default="kepid")
     parser.add_argument("--planet_star_id_col", default="kepid")
     parser.add_argument("--planet_rad_col", default="koi_prad")
@@ -550,14 +555,22 @@ if __name__ == "__main__":
     completeness, c_pers, c_radii = om.load_completeness(args.comp_fname)
 
     # Star selection
-    if args.n_stars is not None and args.n_stars < n_stars_total:
+    import pandas as pd
+    master_df = pd.read_csv(args.stellar_fname)
+    if args.subsample_fname is not None:
+        sub_df = pd.read_csv(args.subsample_fname)
+        sub_ids = set(sub_df[args.star_id_col].values)
+        star_mask = master_df[args.star_id_col].isin(sub_ids).values
+        print(f"Subsample:    {args.subsample_fname}")
+        print(f"Stars:        {int(star_mask.sum())} (matched from {len(sub_ids)} requested)")
+    elif args.n_stars is not None and args.n_stars < n_stars_total:
         star_mask = np.zeros(n_stars_total, dtype=bool)
         idx = np.random.choice(n_stars_total, args.n_stars, replace=False)
         star_mask[idx] = True
+        print(f"Stars:        {int(star_mask.sum())} (random subsample)")
     else:
         star_mask = np.ones(n_stars_total, dtype=bool)
-    n_stars_used = int(star_mask.sum())
-    print(f"Stars:        {n_stars_used}")
+        print(f"Stars:        {int(star_mask.sum())}")
 
     # Precompute survey sensitivity
     C_kr = precompute_sensitivity(completeness, star_mask)
