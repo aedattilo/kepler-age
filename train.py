@@ -1,29 +1,29 @@
 """
-Train a BayesFlow NPE model using the JAX backend.
+Train a BayesFlow NPE model.
 
-Identical to train.py but configured for KERAS_BACKEND=jax, which uses
-XLA compilation for significantly faster CPU training.
+Defaults to KERAS_BACKEND=jax (XLA compilation, fast on CPU).
+Override with KERAS_BACKEND=tensorflow for Intel GPU via oneAPI.
 
 Usage
 -----
     python train.py <stellar_fname> <comp_fname> <model_name> <out_dir>
         [--data_dir DIR]
-        [--epochs 500] [--batch_size 1024]
+        [--epochs 500] [--batch_size 1024] [--validation_freq 10]
 
 Output
 ------
     <out_dir>/
         model.keras    — trained weights
-        config.json    — model metadata
+        config.json    — model metadata + training set sizes
+        history.pkl    — training/validation loss history
         loss.png       — training/validation loss curves
         checkpoints/   — Keras checkpoint files
-        tb/            — TensorBoard logs
 """
 
 import argparse
-import datetime
 import json
 import os
+import pickle
 from typing import Any, Dict
 
 import numpy as np
@@ -112,8 +112,6 @@ def _load_data(data_dir, model_name, split):
     if data_dir is None:
         return None
 
-    import pickle
-
     h5_path = os.path.join(data_dir, f"{model_name}_{split}.h5")
     if os.path.exists(h5_path):
         import h5py
@@ -178,6 +176,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--epochs", type=int, default=500)
     parser.add_argument("--batch_size", type=int, default=1024)
+    parser.add_argument("--validation_freq", type=int, default=10)
     args = parser.parse_args()
 
     print(f"Backend:         {keras.backend.backend()}")
@@ -237,6 +236,10 @@ if __name__ == "__main__":
         "summary_cls": cfg["summary_cls"],
         "n_stars_min": cfg["n_stars_min"],
         "n_stars_max": cfg["n_stars_max"],
+        "n_train": len(training_data["theta"]),
+        "n_val": len(val_data["theta"]),
+        "batch_size": args.batch_size,
+        "validation_freq": args.validation_freq,
     }
     with open(os.path.join(args.out_dir, "config.json"), "w") as _f:
         json.dump(config_to_save, _f, indent=2)
@@ -245,14 +248,10 @@ if __name__ == "__main__":
         cfg, sim, args.out_dir, n_stars_total, c_radii, comp_shape
     )
 
-    log_dir = os.path.join(
-        args.out_dir, "tb", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    )
     callbacks = [
-        keras.callbacks.TensorBoard(log_dir=log_dir, histogram_freq=0),
         keras.callbacks.EarlyStopping(
             monitor="val_loss",
-            patience=100,
+            patience=10,
             min_delta=0.00001,
             restore_best_weights=True,
         ),
@@ -265,8 +264,8 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         shuffle=True,
         validation_data=val_data,
-        validation_steps=50,
-        validation_freq=2,
+        # validation_steps=50,
+        validation_freq=args.validation_freq,
         callbacks=callbacks,
         verbose=2,
     )
@@ -275,11 +274,25 @@ if __name__ == "__main__":
     workflow.approximator.save(model_path)
     print(f"Model saved to {model_path}", flush=True)
 
+    # Save history for later plotting
+    hist_path = os.path.join(args.out_dir, "history.pkl")
+    hist_dict = dict(history.history)
+    hist_dict["validation_freq"] = args.validation_freq
+    with open(hist_path, "wb") as f:
+        pickle.dump(hist_dict, f)
+    print(f"History saved to {hist_path}", flush=True)
+
     fig, ax = plt.subplots(figsize=(7, 4))
-    ax.plot(history.history["loss"], label="train")
+    train_loss = history.history["loss"]
+    ax.plot(range(1, len(train_loss) + 1), train_loss, label="train")
     if "val_loss" in history.history:
-        val_epochs = range(1, len(history.history["val_loss"]) * 2, 2)
-        ax.plot(val_epochs, history.history["val_loss"], label="val")
+        val_loss = history.history["val_loss"]
+        val_epochs = range(
+            args.validation_freq,
+            args.validation_freq * len(val_loss) + 1,
+            args.validation_freq,
+        )
+        ax.plot(val_epochs, val_loss, label="val")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Loss")
     ax.set_title(f"{args.model_name} — training (JAX)")
