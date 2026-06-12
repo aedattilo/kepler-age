@@ -234,6 +234,8 @@ def simulate_sobol(
 # ---------------------------------------------------------------------------
 
 _NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]
+_DEFAULT_COLOR = "#3C5488"
+_COLOR_MCMC = "#E64B35"
 
 
 def bhattacharyya_overlap(
@@ -500,7 +502,6 @@ def plot_recovery(
 
     fig, axes = plt.subplots(1, n_params, figsize=(5 * n_params, 4.5), squeeze=False)
     for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
-        col = _NPG[k % len(_NPG)]
         lo = true_theta[:, k].min()
         hi = true_theta[:, k].max()
         pad = (hi - lo) * 0.05
@@ -510,7 +511,7 @@ def plot_recovery(
             post_median[:, k],
             yerr=[post_median[:, k] - lo95[:, k], hi95[:, k] - post_median[:, k]],
             fmt="none",
-            ecolor=col,
+            ecolor=_DEFAULT_COLOR,
             alpha=0.25,
             elinewidth=1.0,
             capsize=0,
@@ -520,12 +521,12 @@ def plot_recovery(
             post_median[:, k],
             yerr=[post_median[:, k] - lo68[:, k], hi68[:, k] - post_median[:, k]],
             fmt="none",
-            ecolor=col,
+            ecolor=_DEFAULT_COLOR,
             alpha=0.65,
             elinewidth=2.5,
             capsize=0,
         )
-        ax.scatter(true_theta[:, k], post_median[:, k], color=col, s=18, zorder=3)
+        ax.scatter(true_theta[:, k], post_median[:, k], color=_DEFAULT_COLOR, s=18, zorder=3)
         ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7)
         ax.set_xlim(*lim)
         ax.set_ylim(*lim)
@@ -537,6 +538,284 @@ def plot_recovery(
     fig.suptitle(title, fontsize=10, y=1.02)
     fig.tight_layout()
     path = os.path.join(run_dir, "recovery.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def _plot_recovery_colored_ax(
+    ax: Any,
+    true_vals: np.ndarray,
+    post_median: np.ndarray,
+    lo68: np.ndarray,
+    hi68: np.ndarray,
+    lo95: np.ndarray,
+    hi95: np.ndarray,
+    color_values: np.ndarray,
+    cmap: Any,
+    norm: Any,
+    label: str,
+) -> Any:
+    """Draw one colored recovery panel. Returns the scatter artist."""
+    lo = true_vals.min()
+    hi = true_vals.max()
+    pad = (hi - lo) * 0.05
+    lim = (lo - pad, hi + pad)
+    colors = cmap(norm(color_values))
+
+    # 95% error bars (thin, transparent)
+    for i in range(len(true_vals)):
+        ax.plot(
+            [true_vals[i], true_vals[i]],
+            [lo95[i], hi95[i]],
+            color=colors[i],
+            alpha=0.25,
+            lw=1.0,
+        )
+    # 68% error bars (thicker)
+    for i in range(len(true_vals)):
+        ax.plot(
+            [true_vals[i], true_vals[i]],
+            [lo68[i], hi68[i]],
+            color=colors[i],
+            alpha=0.55,
+            lw=2.5,
+        )
+    sc = ax.scatter(
+        true_vals,
+        post_median,
+        c=color_values,
+        cmap=cmap,
+        norm=norm,
+        s=22,
+        zorder=3,
+        edgecolors="none",
+    )
+    ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7)
+    ax.set_xlim(*lim)
+    ax.set_ylim(*lim)
+    ax.set_xlabel(f"True {label}")
+    ax.set_ylabel(f"Inferred {label}")
+    ax.set_aspect("equal")
+    ax.set_title(label)
+    return sc
+
+
+def _plot_recovery_colored(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+    color_values: np.ndarray,
+    cbar_label: str,
+    fname: str,
+    cmap: str = "viridis",
+) -> None:
+    """Recovery plot with points and error bars colored by an auxiliary variable."""
+    import matplotlib.colors as mcolors
+
+    n_params = post_samples.shape[2]
+    post_median = np.median(post_samples, axis=1)
+    lo68 = np.percentile(post_samples, 16, axis=1)
+    hi68 = np.percentile(post_samples, 84, axis=1)
+    lo95 = np.percentile(post_samples, 2.5, axis=1)
+    hi95 = np.percentile(post_samples, 97.5, axis=1)
+
+    cmap_obj = plt.get_cmap(cmap)
+    finite = color_values[np.isfinite(color_values)]
+    norm = mcolors.Normalize(vmin=finite.min(), vmax=finite.max())
+
+    import matplotlib.gridspec as gridspec
+
+    # Reserve a narrow column on the right for the colorbar
+    fig = plt.figure(figsize=(5 * n_params + 1, 4.5))
+    gs = gridspec.GridSpec(1, n_params + 1, width_ratios=[1] * n_params + [0.05])
+    axes = [fig.add_subplot(gs[0, k]) for k in range(n_params)]
+    cax = fig.add_subplot(gs[0, n_params])
+
+    for k, (ax, label) in enumerate(zip(axes, param_labels)):
+        sc = _plot_recovery_colored_ax(
+            ax,
+            true_theta[:, k],
+            post_median[:, k],
+            lo68[:, k],
+            hi68[:, k],
+            lo95[:, k],
+            hi95[:, k],
+            color_values,
+            cmap_obj,
+            norm,
+            label,
+        )
+
+    fig.colorbar(sc, cax=cax, label=cbar_label)
+    fig.suptitle(title, fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, fname)
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_recovery_nplanets(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+    n_planets: np.ndarray,
+) -> None:
+    """Recovery plot colored by number of detected planets."""
+    _plot_recovery_colored(
+        run_dir,
+        true_theta,
+        post_samples,
+        param_labels,
+        title,
+        color_values=n_planets,
+        cbar_label="n_planets",
+        fname="recovery_nplanets.png",
+        cmap="viridis",
+    )
+
+
+def plot_recovery_volume(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Recovery plot colored by log-determinant of the posterior covariance."""
+    n_test = post_samples.shape[0]
+    log_vol = np.empty(n_test)
+    for i in range(n_test):
+        cov = np.cov(post_samples[i].T)
+        sign, logdet = np.linalg.slogdet(cov)
+        log_vol[i] = logdet if sign > 0 else np.nan
+    _plot_recovery_colored(
+        run_dir,
+        true_theta,
+        post_samples,
+        param_labels,
+        title,
+        color_values=log_vol,
+        cbar_label="log det(Cov)",
+        fname="recovery_volume.png",
+        cmap="magma",
+    )
+
+
+def plot_bias(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Violin plot of per-parameter bias, normalized by prior range."""
+    from model_configs import PRIOR_BOUNDS
+
+    n_params = post_samples.shape[2]
+    post_median = np.median(post_samples, axis=1)
+    bias = post_median - true_theta  # (n_test, n_params)
+
+    # Set y-limits so each panel spans the same fraction of its prior range
+    prior_widths = np.array(
+        [PRIOR_BOUNDS[p][1] - PRIOR_BOUNDS[p][0] for p in param_labels]
+    )
+    ylim_frac = 0.25  # show ±25% of prior range
+
+    fig, axes = plt.subplots(1, n_params, figsize=(3 * n_params, 4.5), squeeze=False)
+    for k, (ax, label) in enumerate(zip(axes[0], param_labels)):
+        parts = ax.violinplot(
+            bias[:, k], positions=[0], showmedians=True, showextrema=False
+        )
+        for pc in parts["bodies"]:
+            pc.set_facecolor(_DEFAULT_COLOR)
+            pc.set_alpha(0.6)
+        parts["cmedians"].set_color(_DEFAULT_COLOR)
+        ax.axhline(0, color="#333333", lw=1.2, ls="--", alpha=0.7)
+        mean_bias = np.mean(bias[:, k])
+        rmse = np.sqrt(np.mean(bias[:, k] ** 2))
+        ax.set_title(f"{label}\nbias={mean_bias:+.4f}  RMSE={rmse:.4f}", fontsize=9)
+        ax.set_ylim(-ylim_frac * prior_widths[k], ylim_frac * prior_widths[k])
+        ax.set_ylabel("Median - True")
+        ax.set_xticks([])
+
+    fig.suptitle(title, fontsize=10, y=1.02)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "bias.png")
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print(f"Saved {path}", flush=True)
+
+
+def plot_recovery_param_grid(
+    run_dir: str,
+    true_theta: np.ndarray,
+    post_samples: np.ndarray,
+    param_labels: list,
+    title: str,
+) -> None:
+    """Grid of recovery plots: rows colored by true value of each parameter.
+
+    Row i has all n_params recovery panels colored by true_theta[:, i],
+    so you can see how the true value of parameter i correlates with
+    recovery quality across all parameters.
+    """
+    import matplotlib.colors as mcolors
+    import matplotlib.gridspec as gridspec
+
+    n_params = post_samples.shape[2]
+    post_median = np.median(post_samples, axis=1)
+    lo68 = np.percentile(post_samples, 16, axis=1)
+    hi68 = np.percentile(post_samples, 84, axis=1)
+    lo95 = np.percentile(post_samples, 2.5, axis=1)
+    hi95 = np.percentile(post_samples, 97.5, axis=1)
+
+    # n_params columns for plots + 1 narrow column for colorbar per row
+    fig = plt.figure(figsize=(5 * n_params + 1, 4.5 * n_params))
+    gs = gridspec.GridSpec(
+        n_params,
+        n_params + 1,
+        width_ratios=[1] * n_params + [0.05],
+    )
+    cmap_obj = plt.get_cmap("viridis")
+
+    for row in range(n_params):
+        cv = true_theta[:, row]
+        norm = mcolors.Normalize(vmin=cv.min(), vmax=cv.max())
+
+        for col in range(n_params):
+            ax = fig.add_subplot(gs[row, col])
+            sc = _plot_recovery_colored_ax(
+                ax,
+                true_theta[:, col],
+                post_median[:, col],
+                lo68[:, col],
+                hi68[:, col],
+                lo95[:, col],
+                hi95[:, col],
+                cv,
+                cmap_obj,
+                norm,
+                param_labels[col],
+            )
+            if col == 0:
+                ax.set_ylabel(
+                    f"Inferred {param_labels[col]}\n"
+                    f"(colored by {param_labels[row]})",
+                    fontsize=9,
+                )
+
+        cax = fig.add_subplot(gs[row, n_params])
+        fig.colorbar(sc, cax=cax, label=f"True {param_labels[row]}")
+
+    fig.suptitle(title, fontsize=12, y=1.01)
+    fig.tight_layout()
+    path = os.path.join(run_dir, "recovery_param_grid.png")
     fig.savefig(path, bbox_inches="tight", dpi=150)
     plt.close(fig)
     print(f"Saved {path}", flush=True)
@@ -565,7 +844,7 @@ def plot_sbc_ranks(
             ranks[:, k],
             bins=n_bins,
             range=(0, n_post),
-            color=_NPG[k % len(_NPG)],
+            color=_DEFAULT_COLOR,
             alpha=0.85,
             edgecolor="none",
         )
@@ -606,7 +885,7 @@ def plot_sbc_ecdf(
         r_norm = np.sort(ranks[:, k] / n_post)
         ecdf_y = np.arange(1, n_test + 1) / n_test
         ax.fill_between(x_uniform, ci_lo, ci_hi, color="#cccccc", alpha=0.4)
-        ax.plot(r_norm, ecdf_y, color=_NPG[k % len(_NPG)], lw=1.8)
+        ax.plot(r_norm, ecdf_y, color=_DEFAULT_COLOR, lw=1.8)
         ax.plot(x_uniform, x_uniform, color="#333333", lw=1.2, ls="--", alpha=0.7)
         ax.set_xlabel(f"Normalised rank — {label}")
         ax.set_title(label)
@@ -640,11 +919,11 @@ def plot_pairs(
         for i, idx in enumerate(indices):
             ax = axes[i // ncols, i % ncols]
             samps = post_samples[idx, :, 0]
-            ax.hist(samps, bins=30, color=_NPG[0], alpha=0.8, edgecolor="none")
+            ax.hist(samps, bins=30, color=_DEFAULT_COLOR, alpha=0.8, edgecolor="none")
             ax.axvline(
                 true_theta[idx, 0], color="#333333", lw=1.5, ls="--", label="True"
             )
-            ax.axvline(np.median(samps), color=_NPG[1], lw=1.5, ls="-", label="Median")
+            ax.axvline(np.median(samps), color=_COLOR_MCMC, lw=1.5, ls="-", label="Median")
             ax.set_xlabel(param_labels[0])
             ax.set_ylabel("Count")
             ax.set_title(f"Test case {idx}")

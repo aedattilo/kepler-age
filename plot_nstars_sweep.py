@@ -211,21 +211,25 @@ def _maybe_plot_sbc_ecdf(run_dir, true_theta, post_samples, param_labels, title)
 # ---------------------------------------------------------------------------
 
 
-def plot_summary(
+def _plot_summary_single(
     sweep_dir: str,
     records: dict,
     metric: str,
     real_samples: dict,
+    xaxis: str,
 ) -> None:
-    """One curve per model variant, X = n_stars, Y = metric value."""
+    """One curve per model variant. xaxis is 'nstars', 'nplanets', or 'both'."""
     fig, ax = plt.subplots(figsize=(9, 5))
 
     for model_name in MODEL_ORDER:
         pts = sorted(records[model_name])  # sorted by n_stars
         if not pts:
             continue
-        x = np.array([p[0] for p in pts])
+        x_nstars = np.array([p[0] for p in pts])
+        x_npl = np.array([p[2] for p in pts])
         y = np.array([p[1] for p in pts])
+
+        x = x_nstars if xaxis == "nstars" else x_npl
         ax.plot(
             x,
             y,
@@ -236,44 +240,89 @@ def plot_summary(
             label=MODEL_LABELS[model_name],
         )
 
-    # Annotate real sample sizes
-    for label, (n_stars, color, ls) in real_samples.items():
-        ax.axvline(n_stars, color=color, lw=1.5, ls=ls, alpha=0.8)
-        ax.text(
-            n_stars * 1.05,
-            ax.get_ylim()[1] * 0.95,
-            label,
-            color=color,
-            fontsize=9,
-            va="top",
-        )
+    if xaxis == "nstars":
+        for label, (n_stars, color, ls) in real_samples.items():
+            ax.axvline(n_stars, color=color, lw=1.5, ls=ls, alpha=0.8)
+            ax.text(
+                n_stars * 1.05,
+                ax.get_ylim()[1] * 0.95,
+                label,
+                color=color,
+                fontsize=9,
+                va="top",
+            )
 
     if metric == "ci68":
         ax.axhline(
             0.68, color="#888888", lw=1.2, ls="--", alpha=0.7, label="Ideal (0.68)"
         )
 
-    ax.set_xlabel("Stellar sample size $N_\\star$")
+    if xaxis == "nstars":
+        ax.set_xlabel("Stellar sample size $N_\\star$")
+        suffix = "_nstars"
+        ax.set_title(f"Recovery quality vs. stellar sample size — {metric}")
+    elif xaxis == "nplanets":
+        ax.set_xlabel("Mean number of detected planets")
+        suffix = "_nplanets"
+        ax.set_title(f"Recovery quality vs. planet count — {metric}")
+    else:  # both
+        ax.set_xlabel("Stellar sample size $N_\\star$")
+        suffix = ""
+        ax.set_title(f"Recovery quality vs. sample size — {metric}")
+        # Add secondary x-axis for n_planets
+        ax2 = ax.twiny()
+        for model_name in MODEL_ORDER:
+            pts = sorted(records[model_name])
+            if not pts:
+                continue
+            x_npl = np.array([p[2] for p in pts])
+            y = np.array([p[1] for p in pts])
+            ax2.plot(x_npl, y, alpha=0)  # invisible, just to set axis limits
+        ax2.set_xscale("log")
+        ax2.set_xlabel("Mean number of detected planets")
+
+        for label, (n_stars, color, ls) in real_samples.items():
+            ax.axvline(n_stars, color=color, lw=1.5, ls=ls, alpha=0.8)
+            ax.text(
+                n_stars * 1.05,
+                ax.get_ylim()[1] * 0.95,
+                label,
+                color=color,
+                fontsize=9,
+                va="top",
+            )
+
     ax.set_ylabel(METRIC_LABELS[metric])
-    ax.set_title(f"Recovery quality vs. sample size — {metric}")
     ax.set_xscale("log")
     ax.legend(frameon=False, fontsize=9, loc="upper right")
 
     fig.tight_layout()
-    out = os.path.join(sweep_dir, f"nstars_sweep_{metric}.png")
+    out = os.path.join(sweep_dir, f"nstars_sweep_{metric}{suffix}.png")
     fig.savefig(out, bbox_inches="tight", dpi=150)
     plt.close(fig)
     print(f"Saved {out}")
 
 
-def plot_per_param_summary(
+def plot_summary(
+    sweep_dir: str,
+    records: dict,
+    metric: str,
+    real_samples: dict,
+) -> None:
+    """Generate three summary plots: vs n_stars, vs n_planets, and dual-axis."""
+    _plot_summary_single(sweep_dir, records, metric, real_samples, "nstars")
+    _plot_summary_single(sweep_dir, records, metric, real_samples, "nplanets")
+    _plot_summary_single(sweep_dir, records, metric, real_samples, "both")
+
+
+def _plot_per_param_single(
     sweep_dir: str,
     records_per_param: dict,
     metric: str,
     real_samples: dict,
+    xaxis: str,
 ) -> None:
-    """One subplot per free parameter, one curve per model variant."""
-    # Collect all parameter names across all models
+    """One subplot per free parameter. xaxis is 'nstars', 'nplanets', or 'both'."""
     all_params: list = []
     for model_name in MODEL_ORDER:
         for param in records_per_param.get(model_name, {}).keys():
@@ -296,8 +345,11 @@ def plot_per_param_summary(
             if not param_data:
                 continue
             pts = sorted(param_data)
-            x = np.array([p[0] for p in pts])
+            x_nstars = np.array([p[0] for p in pts])
+            x_npl = np.array([p[2] for p in pts])
             y = np.array([p[1] for p in pts])
+
+            x = x_nstars if xaxis == "nstars" else x_npl
             ax.plot(
                 x,
                 y,
@@ -308,29 +360,62 @@ def plot_per_param_summary(
                 label=MODEL_LABELS[model_name],
             )
 
-        for label, (n_stars, color, ls) in real_samples.items():
-            ax.axvline(n_stars, color=color, lw=1.2, ls=ls, alpha=0.7)
+            if xaxis == "both":
+                ax2 = ax.twiny()
+                ax2.plot(x_npl, y, alpha=0)
+                ax2.set_xscale("log")
+                if idx < ncols:
+                    ax2.set_xlabel("Mean $N_{\\rm planets}$")
+                else:
+                    ax2.set_xticklabels([])
+
+        if xaxis == "nstars" or xaxis == "both":
+            for label, (n_stars, color, ls) in real_samples.items():
+                ax.axvline(n_stars, color=color, lw=1.2, ls=ls, alpha=0.7)
 
         if metric == "ci68":
             ax.axhline(0.68, color="#888888", lw=1.0, ls="--", alpha=0.6)
 
-        ax.set_xlabel("$N_\\star$")
+        if xaxis == "nstars" or xaxis == "both":
+            ax.set_xlabel("$N_\\star$")
+        else:
+            ax.set_xlabel("Mean $N_{\\rm planets}$")
         ax.set_ylabel(METRIC_LABELS[metric])
         ax.set_title(PARAM_DISPLAY.get(param, param))
         ax.set_xscale("log")
         if idx == 0:
             ax.legend(frameon=False, fontsize=8)
 
-    # Hide unused subplots
     for idx in range(len(all_params), nrows * ncols):
         axes[idx // ncols][idx % ncols].set_visible(False)
 
+    if xaxis == "nstars":
+        suffix = "_nstars"
+    elif xaxis == "nplanets":
+        suffix = "_nplanets"
+    else:
+        suffix = ""
+
     fig.suptitle(f"Per-parameter recovery — {metric}", fontsize=12)
     fig.tight_layout()
-    out = os.path.join(sweep_dir, f"nstars_sweep_{metric}_per_param.png")
+    out = os.path.join(sweep_dir, f"nstars_sweep_{metric}_per_param{suffix}.png")
     fig.savefig(out, bbox_inches="tight", dpi=150)
     plt.close(fig)
     print(f"Saved {out}")
+
+
+def plot_per_param_summary(
+    sweep_dir: str,
+    records_per_param: dict,
+    metric: str,
+    real_samples: dict,
+) -> None:
+    """Generate three per-param plots: vs n_stars, vs n_planets, and dual-axis."""
+    _plot_per_param_single(sweep_dir, records_per_param, metric, real_samples, "nstars")
+    _plot_per_param_single(
+        sweep_dir, records_per_param, metric, real_samples, "nplanets"
+    )
+    _plot_per_param_single(sweep_dir, records_per_param, metric, real_samples, "both")
 
 
 # ---------------------------------------------------------------------------
@@ -442,14 +527,14 @@ if __name__ == "__main__":
         _maybe_plot_sbc_ecdf(run_dir, true_theta, post_samples, param_labels, title)
 
         val = compute_metric(args.metric, true_theta, post_samples)
-        records[matched_model].append((n_stars_val, val))
+        records[matched_model].append((n_stars_val, val, mean_n_planets))
 
         # Per-parameter records
         per_param = compute_per_param_metric(args.metric, true_theta, post_samples)
         for k, pname in enumerate(raw_labels):
             records_per_param[matched_model].setdefault(pname, [])
             records_per_param[matched_model][pname].append(
-                (n_stars_val, float(per_param[k]))
+                (n_stars_val, float(per_param[k]), mean_n_planets)
             )
 
     plot_summary(args.sweep_dir, records, args.metric, real_samples)

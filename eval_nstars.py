@@ -239,6 +239,35 @@ if __name__ == "__main__":
             f"median={int(np.median(n_planets_arr))}"
         )
         om.plot_recovery(eval_dir, true_theta, post_samps, cfg["theta_labels"], title)
+        om.plot_recovery_nplanets(
+            eval_dir,
+            true_theta,
+            post_samps,
+            cfg["theta_labels"],
+            title,
+            n_planets_arr,
+        )
+        om.plot_recovery_volume(
+            eval_dir,
+            true_theta,
+            post_samps,
+            cfg["theta_labels"],
+            title,
+        )
+        om.plot_bias(
+            eval_dir,
+            true_theta,
+            post_samps,
+            cfg["theta_labels"],
+            title,
+        )
+        om.plot_recovery_param_grid(
+            eval_dir,
+            true_theta,
+            post_samps,
+            cfg["theta_labels"],
+            title,
+        )
         om.plot_sbc_ranks(eval_dir, true_theta, post_samps, cfg["theta_labels"], title)
         om.plot_sbc_ecdf(eval_dir, true_theta, post_samps, cfg["theta_labels"], title)
 

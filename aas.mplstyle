@@ -52,8 +52,8 @@ axes.formatter.limits: -3, 4     # switch to sci notation outside 10^-3 – 10^4
 # ---------------------------------------------------------------------------
 xtick.direction:       in
 ytick.direction:       in
-xtick.top:             True
-ytick.right:           True
+xtick.top:             False
+ytick.right:           False
 xtick.major.size:      4.0
 ytick.major.size:      4.0
 xtick.minor.size:      2.5
