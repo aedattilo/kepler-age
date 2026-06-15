@@ -176,7 +176,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--epochs", type=int, default=500)
     parser.add_argument("--batch_size", type=int, default=1024)
-    parser.add_argument("--validation_freq", type=int, default=10)
+    parser.add_argument("--validation_freq", type=int, default=5)
     args = parser.parse_args()
 
     print(f"Backend:         {keras.backend.backend()}")
@@ -251,7 +251,7 @@ if __name__ == "__main__":
     callbacks = [
         keras.callbacks.EarlyStopping(
             monitor="val_loss",
-            patience=10,
+            patience=30,
             min_delta=0.00001,
             restore_best_weights=True,
         ),
