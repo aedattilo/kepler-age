@@ -115,6 +115,10 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
         ]
         self.comp_pool = keras.layers.Flatten()
 
+        self.corrected_rate_layers = [
+            keras.layers.Dense(16, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
+        ]
         self.nstar_layers = [
             keras.layers.Dense(8, activation="relu"),
             keras.layers.Dense(8, activation="relu"),
@@ -209,6 +213,15 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
             rate_per_star = layer(rate_per_star)
         rate_summary = self.rate_pool(rate_per_star)
 
+        # Completeness-corrected total rate: sum(counts / completeness) / n_stars
+        # This gives the network a direct estimate of occ_rate
+        corrected_rate = keras.ops.sum(
+            x_planets_raw[..., 0] / (comp_r_resampled + 1e-6), axis=-1, keepdims=True
+        ) / (n_stars_raw + 1.0)
+        corrected_rate = keras.ops.log1p(corrected_rate)
+        for layer in self.corrected_rate_layers:
+            corrected_rate = layer(corrected_rate)
+
         comp = keras.ops.concatenate([comp_expanded, comp_err_expanded], axis=-1)
         for layer in self.comp_conv:
             comp = layer(comp)
@@ -225,6 +238,7 @@ class SummaryEncoder(bf.networks.SummaryNetwork):
                 comp_summary,
                 idem_summary,
                 rate_summary,
+                corrected_rate,
                 n_stars,
                 n_planets,
             ]
@@ -290,6 +304,10 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
             keras.layers.Dense(32, activation="relu"),
             keras.layers.Dense(16, activation="relu"),
         ]
+        self.corrected_rate_layers = [
+            keras.layers.Dense(16, activation="relu"),
+            keras.layers.Dense(8, activation="relu"),
+        ]
         self.combined = keras.layers.Concatenate()
         self.layer_norm = keras.layers.LayerNormalization()
         self.final_mlp = [
@@ -344,12 +362,22 @@ class SummaryEncoderDense(bf.networks.SummaryNetwork):
             planets = layer(planets)
         planet_summary = planets
 
+        # Completeness-corrected total rate: sum(counts / completeness) / n_stars
+        corrected_rate = keras.ops.sum(
+            x_planets_raw[..., 0] / (comp_r_resampled + 1e-6), axis=-1, keepdims=True
+        ) / (n_stars_raw + 1.0)
+        corrected_rate = keras.ops.log1p(corrected_rate)
+        for layer in self.corrected_rate_layers:
+            corrected_rate = layer(corrected_rate)
+
         comp = keras.ops.concatenate([comp_expanded, comp_err_expanded], axis=-1)
         for layer in self.comp_net:
             comp = layer(comp)
         comp_summary = comp
 
-        combined = self.combined([planet_summary, comp_summary, n_stars, n_planets])
+        combined = self.combined(
+            [planet_summary, comp_summary, corrected_rate, n_stars, n_planets]
+        )
         x = self.layer_norm(combined)
         for layer in self.final_mlp:
             x = layer(x)
