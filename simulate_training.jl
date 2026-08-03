@@ -77,7 +77,7 @@ function count_stars(fname::String)::Int
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Period distribution (Howard+2012)
+# Period distribution (Dattilo+2023)
 # ──────────────────────────────────────────────────────────────────────────────
 
 struct PeriodCDF

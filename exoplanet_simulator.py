@@ -4,7 +4,7 @@ _PARAM_NAMES = ["w0", "mu_se", "mu_sn", "sigma_se", "sigma_sn", "occ_rate"]
 
 
 def _build_period_cdf(beta, gamma, P0, n_grid=500):
-    """Build CDF for Howard+2012 period distribution via trapezoidal
+    """Build CDF for Dattilo+2023 period distribution via trapezoidal
     integration in log-space, matching Julia's simulate_training.jl."""
     grid = np.exp(np.linspace(np.log(1.0), np.log(500.0), n_grid))
     pdf = grid**beta * (1 - np.exp(-((grid / P0) ** gamma)))
@@ -21,7 +21,7 @@ _PCDF_SN_GRID, _PCDF_SN_CDF = _build_period_cdf(0.17, 1.94, 11.12)
 
 
 def _sample_periods(beta, gamma, P0, n):
-    """Sample n periods from the Howard+2012 distribution."""
+    """Sample n periods from the Dattilo+2023 distribution."""
     if beta == 0.26:
         grid, cdf = _PCDF_SE_GRID, _PCDF_SE_CDF
     else:
@@ -42,7 +42,7 @@ class ExoplanetSimulator:
         c_radii,
         c_pers,
         rp_bin_edges,
-        sigma_max=0.10,
+        sigma_max=0.30,
         fixed_w0=None,
         fixed_mu_se=None,
         fixed_mu_sn=None,
@@ -195,7 +195,8 @@ class ExoplanetSimulator:
         )
         radii = 10**radii
 
-        # Period distribution from Howard+2012, df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
+        # Period distribution from Dattilo+2023 (Howard+2012 functional form),
+        # df/d(log P) = C * P^beta * (1 - exp(-(P/P0)^gamma))
         # SE (1-2 Re): beta=0.26, gamma=2.5, P0=4.10
         # SN (2-4 Re): beta=0.17, gamma=1.94, P0=11.12
         periods = np.empty(total_planets)
