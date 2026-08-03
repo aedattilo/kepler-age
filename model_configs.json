@@ -38,7 +38,7 @@
       "free_params":  ["w0", "occ_rate"],
       "rp_bins":      "gap",
       "summary_cls":  "dense",
-      "cf_depth":     4,
+      "cf_depth":     6,
       "output_dim":   16,
       "n_stars_min":  1000,
       "n_stars_max":  91000
@@ -48,7 +48,7 @@
       "free_params":  ["w0", "mu_sn", "occ_rate"],
       "rp_bins":      "fine",
       "summary_cls":  "dense",
-      "cf_depth":     6,
+      "cf_depth":     8,
       "output_dim":   32,
       "n_stars_min":  1000,
       "n_stars_max":  91000
@@ -58,9 +58,9 @@
       "free_params":  ["w0", "mu_se", "mu_sn", "occ_rate"],
       "rp_bins":      "fine",
       "summary_cls":  "dense",
-      "cf_depth":     8,
+      "cf_depth":     12,
       "output_dim":   32,
-      "n_stars_min":  10000,
+      "n_stars_min":  1000,
       "n_stars_max":  91000
     },
     "5param": {
@@ -68,9 +68,9 @@
       "free_params":  ["w0", "mu_se", "mu_sn", "sigma_sn", "occ_rate"],
       "rp_bins":      "fine",
       "summary_cls":  "dense",
-      "cf_depth":     12,
+      "cf_depth":     16,
       "output_dim":   48,
-      "n_stars_min":  10000,
+      "n_stars_min":  1000,
       "n_stars_max":  91000
     },
     "6param": {
@@ -80,7 +80,7 @@
       "summary_cls":  "dense",
       "cf_depth":     16,
       "output_dim":   64,
-      "n_stars_min":  80000,
+      "n_stars_min":  1000,
       "n_stars_max":  91000
     }
   }

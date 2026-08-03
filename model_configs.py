@@ -26,6 +26,48 @@ PRIOR_BOUNDS: Dict[str, tuple] = {
     k: tuple(v) for k, v in _JSON["priors"].items() if k != "_comment"
 }
 
+# Per-parameter one-sided cuts for the "core" (trustworthy) region of the
+# recovery tests, applied *in addition to* the default inner (1 - 2*margin)
+# band. mu_SE and sigma_SE are difficult to constrain because of the low
+# detection completeness for super-Earths, so their trustworthy range is
+# further restricted to mu_SE > 1.0 R_earth and sigma_SE < 0.5. Each entry is
+# (lower, upper); None means "no extra cut on that side".
+CORE_BOUNDS: Dict[str, tuple] = {
+    "mu_se": (1.0, None),
+    "sigma_se": (None, 0.5),
+}
+
+
+def core_mask(
+    true_theta: np.ndarray, param_names: list, margin: float = 0.10
+) -> np.ndarray:
+    """Boolean mask of the trustworthy "core" region of a recovery test.
+
+    A test point is in the core when every shape parameter lies within its
+    trustworthy range. The last parameter (occ_rate/eta) is excluded because
+    it is well-constrained across its full prior range. Every shape parameter
+    is trimmed to the inner (1 - 2*margin) band of the sampled range;
+    parameters in CORE_BOUNDS are additionally restricted by their one-sided
+    cuts (the tighter of the two bounds wins on each side).
+    """
+    true_theta = np.asarray(true_theta)
+    in_core = np.ones(len(true_theta), dtype=bool)
+    for k in range(true_theta.shape[1] - 1):
+        col = true_theta[:, k]
+        lo, hi = col.min(), col.max()
+        band = (hi - lo) * margin
+        cmin, cmax = lo + band, hi - band
+        name = param_names[k] if param_names is not None else None
+        if name in CORE_BOUNDS:
+            omin, omax = CORE_BOUNDS[name]
+            if omin is not None:
+                cmin = max(cmin, omin)
+            if omax is not None:
+                cmax = min(cmax, omax)
+        in_core &= (col >= cmin) & (col <= cmax)
+    return in_core
+
+
 _BIN_EDGES: Dict[str, np.ndarray] = {
     name: np.array(edges)
     for name, edges in _JSON["rp_bin_edges"].items()
