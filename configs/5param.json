@@ -6,8 +6,8 @@
   "stellar_fname": "stellarCatalogs/dr25-berger-lu-bouma-merged.csv",
   "comp_fname":    "completeness/out20260429_merged_25x25_stack.fits.gz",
 
-  "n_train": 262144,
-  "n_val":   32768,
+  "n_train": 2097152,
+  "n_val":   2,
 
   "seed": 87
 }
