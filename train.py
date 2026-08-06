@@ -266,7 +266,7 @@ if __name__ == "__main__":
         validation_data=val_data,
         # validation_steps=50,
         validation_freq=args.validation_freq,
-        callbacks=callbacks,
+        # callbacks=callbacks,
         verbose=2,
     )
 

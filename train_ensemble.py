@@ -348,7 +348,7 @@ def main():
             shuffle=True,
             validation_data=val_data,
             validation_freq=args.validation_freq,
-            callbacks=callbacks,
+            # callbacks=callbacks,
             verbose=2,
         )
 
