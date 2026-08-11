@@ -19,15 +19,23 @@ Usage
     python compare_simulated.py <stellar_fname> <comp_fname> <model_dir> 5param
         --n_stars 1000 5000 20000 80000
 
+    # Against a deep ensemble instead of a single trained model (the --ensemble
+    # flag is optional; an ensemble model_dir is auto-detected):
+    python compare_simulated.py <stellar_fname> <comp_fname> runs/ensemble/5param
+        5param --ensemble --n_stars 85000
+
 Outputs
 -------
-    <outdir>/
+    <outdir>/                      — runs/simulated_<model>, or
+                                     runs/simulated_ensemble/<model> for an
+                                     ensemble, so the two never mix
         simulated_comparison.png   — corner plot with MCMC, SBI, and truth
         simulated_results.npz      — all samples + true theta
         summary.txt                — parameter comparison table
 """
 
 import argparse
+import glob
 import json
 import os
 import sys
@@ -60,6 +68,14 @@ from mcmc_occ import (  # noqa: E402
     precompute_sensitivity_sq,
 )
 from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from ensemble import load_ensemble  # noqa: E402
+
+
+def is_ensemble_dir(model_dir):
+    """True if model_dir is a train_ensemble.py output (manifest or member_* dirs)."""
+    return os.path.exists(os.path.join(model_dir, "ensemble.json")) or bool(
+        glob.glob(os.path.join(model_dir, "member_*"))
+    )
 
 
 # ─── Simulate data ───────────────────────────────────────────────────
@@ -387,11 +403,29 @@ if __name__ == "__main__":
         help="True parameter values (must match number of free params). "
              "If not provided, drawn randomly from the prior.",
     )
-    parser.add_argument("--outdir", default=None, help="Output directory")
+    parser.add_argument(
+        "--outdir",
+        default=None,
+        help="Output directory (default: runs/simulated_<model>, or "
+        "runs/simulated_ensemble/<model> for an ensemble)",
+    )
+    parser.add_argument(
+        "--ensemble",
+        action="store_true",
+        help="Treat model_dir as a train_ensemble.py output and sample the pooled "
+        "mixture posterior. Auto-detected when model_dir holds ensemble.json or "
+        "member_* subdirectories.",
+    )
     parser.add_argument("--n_walkers", type=int, default=32)
     parser.add_argument("--n_steps", type=int, default=5000)
     parser.add_argument("--burn", type=int, default=1000)
-    parser.add_argument("--n_post", type=int, default=5000, help="SBI posterior samples")
+    parser.add_argument(
+        "--n_post",
+        type=int,
+        default=100000,
+        help="SBI posterior samples (match the MCMC chain length for like-for-like "
+        "contour resolution: n_walkers * (n_steps - burn))",
+    )
     parser.add_argument("--n_ppc", type=int, default=200, help="PPC forward simulations")
     parser.add_argument(
         "--seed", type=int, nargs="+", default=[42],
@@ -439,15 +473,32 @@ if __name__ == "__main__":
         **{f"fixed_{k}": v for k, v in fixed.items()},
     )
 
-    # ── Load SBI model ────────────────────────────────────────────────
-    print(f"\nLoading SBI model from {args.model_dir}...")
-    workflow, train_cfg = load_sbi_workflow(
-        args.model_dir, completeness, c_radii, c_pers, n_stars_total,
-    )
-    print("SBI model loaded.")
+    # ── Load SBI model (single run, or the pooled deep ensemble) ──────
+    use_ensemble = args.ensemble or is_ensemble_dir(args.model_dir)
+    if use_ensemble and not is_ensemble_dir(args.model_dir):
+        sys.exit(f"--ensemble given but no members found under {args.model_dir!r}")
+
+    if use_ensemble:
+        print(f"\nLoading SBI ensemble from {args.model_dir}...")
+        workflow, _, train_cfg = load_ensemble(
+            args.model_dir, completeness, c_radii, c_pers, n_stars_total,
+        )
+        print(f"SBI ensemble loaded ({len(workflow.members)} members).")
+    else:
+        print(f"\nLoading SBI model from {args.model_dir}...")
+        workflow, train_cfg = load_sbi_workflow(
+            args.model_dir, completeness, c_radii, c_pers, n_stars_total,
+        )
+        print("SBI model loaded.")
 
     # ── Output directory ──────────────────────────────────────────────
-    outdir = args.outdir or f"runs/simulated_{args.model_name}"
+    # Ensemble results go to a parallel root (mirroring runs/production vs
+    # runs/ensemble) so they never mix with single-run ones.
+    outdir = args.outdir or (
+        os.path.join("runs/simulated_ensemble", args.model_name)
+        if use_ensemble
+        else f"runs/simulated_{args.model_name}"
+    )
     os.makedirs(outdir, exist_ok=True)
 
     labels = [PARAM_DISPLAY.get(p, p) for p in free_params]
@@ -516,6 +567,8 @@ if __name__ == "__main__":
                 n_stars=n_stars_actual,
                 n_planets=n_planets,
                 seed=seed,
+                ensemble=use_ensemble,
+                n_members=len(workflow.members) if use_ensemble else 1,
             )
 
             # Plot
