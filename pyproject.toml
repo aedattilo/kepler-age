@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sbiocc"
+version = "0.1.0"
+description = "Exoplanet occurrence rates across Kepler stellar subsamples with simulation-based inference"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "h5py",
+    "astropy",
+    "matplotlib",
+    "corner",
+    "emcee",
+    "keras>=3.3",
+    "bayesflow>=2.0",
+]
+
+[project.optional-dependencies]
+jax = ["jax"]
+tensorflow = ["tensorflow"]
+dev = ["pytest", "pytest-cov", "black", "flake8", "mypy"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sbiocc = ["model_configs.json"]
+
+[tool.black]
+line-length = 100

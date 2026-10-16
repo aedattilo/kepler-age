@@ -1,0 +1,19 @@
+# Pinned versions of the working `age-jax` environment (Python 3.11, macOS arm64),
+# taken from age-jax-env-backup.yaml. Install the package itself without letting
+# pip re-resolve these:  pip install -r requirements.txt && pip install -e . --no-deps
+numpy==2.4.6
+scipy==1.17.1
+pandas==3.0.1
+h5py==3.14.0
+astropy==7.2.0
+matplotlib==3.10.8
+seaborn==0.13.2
+tqdm==4.67.3
+corner==2.2.3
+emcee==3.1.6
+keras==3.11.3
+bayesflow==2.0.7
+jax==0.10.1
+jaxlib==0.10.1
+ml-dtypes==0.5.4
+tensorflow==2.20.0

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+*~
+
+# Generated: training data, trained models, evaluations, logs
+data/
+runs/
+sweeps/
+logs/
+age_posteriors/
+*.keras
+*.h5
+
+# LaTeX build products
+*.aux
+*.log
+*.fdb_latexmk
+*.fls
+*.out
+*.blg
+*.synctex.gz
