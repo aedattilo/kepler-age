@@ -28,3 +28,6 @@ age_posteriors/
 *.out
 *.blg
 *.synctex.gz
+
+# Local assistant instructions
+CLAUDE.md
