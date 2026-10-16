@@ -31,3 +31,14 @@ age_posteriors/
 
 # Local assistant instructions
 CLAUDE.md
+
+# Local notes, helper scripts, and old environment files (not part of the repo)
+notes_*.md
+PIPELINE.md
+environment.yml
+age_environment.yml
+gen_sweep_data.sh
+run_pipeline.sh
+run_sweep.sh
+*.slurm
+notebooks/
