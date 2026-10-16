@@ -10,20 +10,21 @@
 # Figure
 # ---------------------------------------------------------------------------
 figure.figsize:        3.5, 2.45     # colwidth × golden ratio
-figure.dpi:            150           # screen display
+figure.dpi:            200           # screen display
 figure.autolayout:     False         # use tight_layout() or constrained_layout explicitly
 
 # ---------------------------------------------------------------------------
 # Fonts
 # ---------------------------------------------------------------------------
 font.family:           sans-serif
-font.size:             9
-axes.labelsize:        9
-axes.titlesize:        9
-xtick.labelsize:       8
-ytick.labelsize:       8
-legend.fontsize:       8
-legend.title_fontsize: 8
+font.size:             14
+axes.labelsize:        10
+axes.titlesize:        12
+xtick.labelsize:       10
+ytick.labelsize:       10
+legend.fontsize:       12
+legend.title_fontsize: 12
+mathtext.default: regular
 
 # Use STIX fonts so math renders close to LaTeX appearance without
 # requiring a full TeX installation.
@@ -34,7 +35,6 @@ font.serif:            STIXGeneral
 # Color cycle — 5 colors
 # ---------------------------------------------------------------------------
 # teal, sage, warm sand, soft coral, hot pink
-# Note: omit leading '#' — it is the comment character in .mplstyle files
 axes.prop_cycle: cycler('color', ['3FB8AF', '7FC7AF', 'DAD8A7', 'FF9E9D', 'FF3D7F'])
 
 # ---------------------------------------------------------------------------
@@ -46,6 +46,7 @@ axes.spines.right:     True
 axes.grid:             False
 axes.formatter.use_mathtext: True
 axes.formatter.limits: -3, 4     # switch to sci notation outside 10^-3 – 10^4
+axes.set_rasterized:   True
 
 # ---------------------------------------------------------------------------
 # Ticks — inward, mirrored on all four sides
@@ -68,7 +69,7 @@ ytick.minor.visible:   True
 # ---------------------------------------------------------------------------
 # Lines and markers
 # ---------------------------------------------------------------------------
-lines.linewidth:       1.2
+lines.linewidth:       1.5
 lines.markersize:      4.0
 patch.linewidth:       0.8
 
