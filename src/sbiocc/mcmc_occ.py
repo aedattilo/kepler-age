@@ -34,10 +34,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.special import erf
 
-from model_configs import MODELS, PRIOR_BOUNDS, DEFAULTS, _PARAM_ORDER
+from sbiocc.model_configs import MODELS, PRIOR_BOUNDS, DEFAULTS, _PARAM_ORDER
 
 # Re-use the completeness/stellar catalog loaders from occ_model
-import occ_model as om
+from sbiocc import occ_model as om
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +89,7 @@ def _lognormal_cdf_interval(lo, hi, loc_log10, scale_log10):
 
 def _period_pdf_unnorm(per, component):
     """
-    Unnormalised period PDF from Howard+2012: df/d(logP) = P^beta * (1 - exp(-(P/P0)^gamma)).
+    Unnormalised period PDF from Dattilo+2023: df/d(logP) = P^beta * (1 - exp(-(P/P0)^gamma)).
 
     Parameters
     ----------
@@ -108,7 +108,7 @@ def _period_pdf_unnorm(per, component):
 def _period_cdf_bins(bin_edges, component):
     """
     Probability of a planet's period falling in each bin, by numerically
-    integrating the Howard+2012 PDF on a fine grid.
+    integrating the Dattilo+2023 PDF on a fine grid.
 
     Parameters
     ----------
@@ -349,7 +349,7 @@ def log_prior(theta_vec, free_params):
 
 
 def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr, observed,
-                  C2_kr=None):
+                  C2_kr=None, sigma_min=0.02, sigma_max=0.10):
     """
     Return a log-probability function for emcee.
 
@@ -363,6 +363,11 @@ def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr
         Passed through to expected_counts / log_likelihood
     C2_kr : array, optional
         Sum of squared completeness for measurement noise model.
+    sigma_min, sigma_max : float
+        Measurement-noise model, forwarded to expected_counts. These MUST match
+        the values the data were generated with (and the SBI model trained on),
+        or the posterior is biased -- see ExoplanetSimulator, whose own default
+        differs from the 0.10 used here and in gen_sim_config.
     """
 
     def log_prob(theta_vec):
@@ -375,7 +380,10 @@ def make_log_prob(free_params, fixed_params, rp_bin_edges, c_radii, c_pers, C_kr
         for name, val in zip(free_params, theta_vec):
             theta_dict[name] = val
 
-        lam = expected_counts(theta_dict, rp_bin_edges, c_radii, c_pers, C_kr, C2_kr=C2_kr)
+        lam = expected_counts(
+            theta_dict, rp_bin_edges, c_radii, c_pers, C_kr, C2_kr=C2_kr,
+            sigma_min=sigma_min, sigma_max=sigma_max,
+        )
         ll = log_likelihood(lam, observed)
 
         if not np.isfinite(ll):
@@ -614,7 +622,7 @@ if __name__ == "__main__":
     print(f"Acceptance fraction: {af.mean():.3f} (range {af.min():.3f}–{af.max():.3f})")
 
     # Summary statistics
-    from model_configs import PARAM_DISPLAY
+    from sbiocc.model_configs import PARAM_DISPLAY
 
     labels = [PARAM_DISPLAY.get(p, p) for p in free_params]
     print("\nPosterior summary:")

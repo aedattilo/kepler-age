@@ -30,10 +30,10 @@ import os
 
 import numpy as np
 
-# eval_nstars sets KERAS_BACKEND=tensorflow on import and exposes the per-member
-# loader we reuse; occ_model.run_recovery is backend-agnostic.
-from eval_nstars import load_trained_model  # noqa: E402
-import occ_model as om  # noqa: E402
+# model_io defaults KERAS_BACKEND to tensorflow on import and exposes the
+# per-member loader we reuse; occ_model.run_recovery is backend-agnostic.
+from sbiocc.model_io import load_trained_model  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
 
 
 class EnsembleWorkflow:

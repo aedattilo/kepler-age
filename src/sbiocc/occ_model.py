@@ -37,8 +37,8 @@ os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
-from helper_funcs import get_theta  # noqa: E402, F401
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.helper_funcs import get_theta  # noqa: E402, F401
 
 # ---------------------------------------------------------------------------
 # Parallel simulation worker (must be module-level for pickle)
@@ -526,7 +526,9 @@ def plot_recovery(
             elinewidth=2.5,
             capsize=0,
         )
-        ax.scatter(true_theta[:, k], post_median[:, k], color=_DEFAULT_COLOR, s=18, zorder=3)
+        ax.scatter(
+            true_theta[:, k], post_median[:, k], color=_DEFAULT_COLOR, s=18, zorder=3
+        )
         ax.plot(lim, lim, color="#333333", lw=1.2, ls="--", alpha=0.7)
         ax.set_xlim(*lim)
         ax.set_ylim(*lim)
@@ -715,7 +717,7 @@ def plot_bias(
     title: str,
 ) -> None:
     """Violin plot of per-parameter bias, normalized by prior range."""
-    from model_configs import PRIOR_BOUNDS
+    from sbiocc.model_configs import PRIOR_BOUNDS
 
     n_params = post_samples.shape[2]
     post_median = np.median(post_samples, axis=1)
@@ -923,7 +925,9 @@ def plot_pairs(
             ax.axvline(
                 true_theta[idx, 0], color="#333333", lw=1.5, ls="--", label="True"
             )
-            ax.axvline(np.median(samps), color=_COLOR_MCMC, lw=1.5, ls="-", label="Median")
+            ax.axvline(
+                np.median(samps), color=_COLOR_MCMC, lw=1.5, ls="-", label="Median"
+            )
             ax.set_xlabel(param_labels[0])
             ax.set_ylabel("Count")
             ax.set_title(f"Test case {idx}")

@@ -68,6 +68,41 @@ def core_mask(
     return in_core
 
 
+def core_prior_bounds(theta_labels: list, margin: float = 0.10) -> tuple:
+    """(lower, upper) arrays for the core region, as a prior to sample from.
+
+    Same region core_mask selects, but expressed as bounds up front so recovery
+    tests can be drawn from it directly instead of drawn from the full prior and
+    then filtered. Because theta is sampled independently uniform per parameter,
+    "uniform over the full prior, conditioned on landing in the core box" is the
+    same distribution as "uniform over the core box" -- so metrics computed this
+    way are comparable to core-filtered metrics, with every test usable instead
+    of the fraction that survived the filter (11% for 6param).
+
+    Bounds come from PRIOR_BOUNDS, not from a realised sample, so they are fixed
+    for a model and do not shrink further each time they are applied.
+    """
+    lower, upper = [], []
+    for k, name in enumerate(theta_labels):
+        lo, hi = PRIOR_BOUNDS[name]
+        if k == len(theta_labels) - 1:
+            # Last parameter (occ_rate/eta) is unrestricted, as in core_mask.
+            lower.append(lo)
+            upper.append(hi)
+            continue
+        band = (hi - lo) * margin
+        cmin, cmax = lo + band, hi - band
+        if name in CORE_BOUNDS:
+            omin, omax = CORE_BOUNDS[name]
+            if omin is not None:
+                cmin = max(cmin, omin)
+            if omax is not None:
+                cmax = min(cmax, omax)
+        lower.append(cmin)
+        upper.append(cmax)
+    return np.array(lower), np.array(upper)
+
+
 _BIN_EDGES: Dict[str, np.ndarray] = {
     name: np.array(edges)
     for name, edges in _JSON["rp_bin_edges"].items()
@@ -144,4 +179,20 @@ COLORS: Dict[str, str] = {
     "4param": "#00A087",
     "5param": "#3C5488",
     "6param": "#F39B7F",
+}
+
+LINES: Dict[str, str] = {
+    "2param": "-",
+    "3param": "-.",
+    "4param": ":",
+    "5param": "--",
+    "6param": "-",
+}
+
+MARKERS: Dict[str, str] = {
+    "2param": "o",
+    "3param": "v",
+    "4param": "s",
+    "5param": "*",
+    "6param": "d",
 }
