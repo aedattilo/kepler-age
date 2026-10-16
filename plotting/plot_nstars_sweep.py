@@ -33,7 +33,7 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 
-from model_configs import MODEL_ORDER, MODEL_LABELS, COLORS, PARAM_DISPLAY
+from sbiocc.model_configs import MODEL_ORDER, MODEL_LABELS, COLORS, PARAM_DISPLAY
 
 mpl.rcParams.update(
     {
@@ -49,7 +49,7 @@ mpl.rcParams.update(
 VALID_METRICS = ("width68", "rmse", "ci68")
 
 METRIC_LABELS = {
-    "width68": "Median 68% CI width (normalised by prior range)",
+    "width68": "Median 68% CI width \n(normalised by prior range)",
     "rmse": "RMSE — posterior median vs true (normalised)",
     "ci68": "Empirical 68% coverage (ideal = 0.68)",
 }
