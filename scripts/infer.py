@@ -71,8 +71,8 @@ if "KERAS_BACKEND" not in os.environ:
 import tensorflow as tf  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 
 _NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]
 

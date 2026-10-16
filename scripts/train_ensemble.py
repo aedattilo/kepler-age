@@ -8,7 +8,7 @@ posterior toward calibration and averages out per-member bias.
 
 Each member is written as a standalone model directory (model.keras +
 config.json), identical in layout to a train.py run, so it can be loaded by
-eval_nstars.load_trained_model without special-casing.
+model_io.load_trained_model without special-casing.
 
 Usage
 -----
@@ -61,9 +61,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 # exact workflow builder + data loader we reuse here.
 from train import build_workflow, _load_data  # noqa: E402
 import keras  # noqa: E402
-from model_configs import MODELS  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
-import occ_model as om  # noqa: E402
+from sbiocc.model_configs import MODELS  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
 
 
 def _member_config(cfg, args, n_train, n_val, seed, member):

@@ -47,10 +47,10 @@ if "KERAS_BACKEND" not in os.environ:
 import keras  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
-from model_configs import MODELS  # noqa: E402
-import occ_model as om  # noqa: E402
+from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.model_configs import MODELS  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
 
 
 def build_workflow(

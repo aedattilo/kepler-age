@@ -75,8 +75,8 @@ os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 import tensorflow as tf  # noqa: E402
 import bayesflow as bf  # noqa: E402
 
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 from infer import build_observation, load_completeness  # noqa: E402
 
 _NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]

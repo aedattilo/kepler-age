@@ -39,8 +39,9 @@ if "KERAS_BACKEND" not in os.environ:
 
 # ensemble.load_ensemble builds the pooled EnsembleWorkflow from member dirs;
 # occ_model provides run_recovery + the shared plotting functions.
-from ensemble import load_ensemble  # noqa: E402
-import occ_model as om  # noqa: E402
+from sbiocc.ensemble import load_ensemble  # noqa: E402
+from sbiocc.model_configs import core_prior_bounds  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
@@ -65,6 +66,20 @@ if __name__ == "__main__":
     parser.add_argument(
         "--n_post", type=int, default=500, help="Posterior samples per recovery test"
     )
+    parser.add_argument(
+        "--core_prior",
+        action="store_true",
+        help="Draw recovery thetas from the trustworthy core region instead of "
+        "the full prior (model_configs.core_prior_bounds). Every test is then "
+        "usable, so no core filtering is needed downstream.",
+    )
+    parser.add_argument(
+        "--core_margin",
+        type=float,
+        default=0.10,
+        help="Fraction trimmed from each end of each shape parameter's prior "
+        "when --core_prior is set (default 0.10)",
+    )
     args = parser.parse_args()
 
     print(f"ensemble_dir: {args.ensemble_dir}")
@@ -77,13 +92,21 @@ if __name__ == "__main__":
     print(f"n_stars_total: {n_stars_total}", flush=True)
 
     # Load the pooled ensemble (same (workflow, sim, cfg) contract as
-    # eval_nstars.load_trained_model, so the rest of this script is identical).
+    # model_io.load_trained_model, so the rest of this script is identical).
     workflow, sim, cfg = load_ensemble(
         args.ensemble_dir, completeness, c_radii, c_pers, n_stars_total
     )
     model_name = cfg["model_name"]
     prior_lower = np.array(cfg["prior_lower"])
     prior_upper = np.array(cfg["prior_upper"])
+
+    if args.core_prior:
+        prior_lower, prior_upper = core_prior_bounds(
+            cfg["theta_labels"], args.core_margin
+        )
+        print("Recovery thetas drawn from the core prior:", flush=True)
+        for nm, lo, hi in zip(cfg["theta_labels"], prior_lower, prior_upper):
+            print(f"    {nm:10s} [{lo:.4g}, {hi:.4g}]", flush=True)
     print(f"Loaded ensemble for model: {model_name}", flush=True)
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -107,8 +130,9 @@ if __name__ == "__main__":
         eval_config = {
             "model_name": model_name,
             "theta_labels": cfg["theta_labels"],
-            "prior_lower": cfg["prior_lower"],
-            "prior_upper": cfg["prior_upper"],
+            "prior_lower": list(map(float, prior_lower)),
+            "prior_upper": list(map(float, prior_upper)),
+            "core_prior": bool(args.core_prior),
             "sweep_n_stars": n_stars_val,
             "ensemble": True,
             "n_members": len(workflow.members),

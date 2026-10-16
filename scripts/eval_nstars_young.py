@@ -64,9 +64,10 @@ import pandas as pd  # noqa: E402
 
 # Both loaders return the same (workflow, sim, cfg) contract, so the sweep below
 # is identical for a single model and for a pooled ensemble.
-from eval_nstars import load_trained_model  # noqa: E402
-from ensemble import load_ensemble  # noqa: E402
-import occ_model as om  # noqa: E402
+from sbiocc.model_io import load_trained_model  # noqa: E402
+from sbiocc.ensemble import load_ensemble  # noqa: E402
+from sbiocc.model_configs import core_prior_bounds  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
 
 
 def is_ensemble_dir(model_dir):
@@ -134,6 +135,20 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--n_post", type=int, default=500, help="Posterior samples per recovery test"
+    )
+    parser.add_argument(
+        "--core_prior",
+        action="store_true",
+        help="Draw recovery thetas from the trustworthy core region instead of "
+        "the full prior (model_configs.core_prior_bounds). Every test is then "
+        "usable, so no core filtering is needed downstream.",
+    )
+    parser.add_argument(
+        "--core_margin",
+        type=float,
+        default=0.10,
+        help="Fraction trimmed from each end of each shape parameter's prior "
+        "when --core_prior is set (default 0.10)",
     )
     parser.add_argument(
         "--age_col", default="Age", help="Age column in the stellar catalog"
@@ -208,6 +223,14 @@ if __name__ == "__main__":
     model_name = cfg["model_name"]
     prior_lower = np.array(cfg["prior_lower"])
     prior_upper = np.array(cfg["prior_upper"])
+
+    if args.core_prior:
+        prior_lower, prior_upper = core_prior_bounds(
+            cfg["theta_labels"], args.core_margin
+        )
+        print("Recovery thetas drawn from the core prior:", flush=True)
+        for nm, lo, hi in zip(cfg["theta_labels"], prior_lower, prior_upper):
+            print(f"    {nm:10s} [{lo:.4g}, {hi:.4g}]", flush=True)
     if use_ensemble:
         print(
             f"Loaded ensemble for model: {model_name} "
@@ -238,8 +261,9 @@ if __name__ == "__main__":
         eval_config = {
             "model_name": model_name,
             "theta_labels": cfg["theta_labels"],
-            "prior_lower": cfg["prior_lower"],
-            "prior_upper": cfg["prior_upper"],
+            "prior_lower": list(map(float, prior_lower)),
+            "prior_upper": list(map(float, prior_upper)),
+            "core_prior": bool(args.core_prior),
             "sweep_n_stars": n_stars_val,
             "population": "young",
             "age_col": args.age_col,

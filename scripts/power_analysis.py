@@ -81,8 +81,8 @@ import tensorflow as tf  # noqa: E402
 import bayesflow as bf  # noqa: E402
 from astropy.io import fits  # noqa: E402
 
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
 
 _PAL = ["#3FB8AF", "#7FC7AF", "#DAD8A7", "#FF9E9D", "#FF3D7F"]
 

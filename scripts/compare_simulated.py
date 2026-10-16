@@ -59,16 +59,16 @@ import tensorflow as tf  # noqa: E402
 import bayesflow as bf  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
-from model_configs import MODELS, PRIOR_BOUNDS, DEFAULTS, _PARAM_ORDER, PARAM_DISPLAY  # noqa: E402
-import occ_model as om  # noqa: E402
-from exoplanet_simulator import ExoplanetSimulator  # noqa: E402
-from mcmc_occ import (  # noqa: E402
+from sbiocc.model_configs import MODELS, PRIOR_BOUNDS, DEFAULTS, _PARAM_ORDER, PARAM_DISPLAY  # noqa: E402
+from sbiocc import occ_model as om  # noqa: E402
+from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.mcmc_occ import (  # noqa: E402
     make_log_prob,
     precompute_sensitivity,
     precompute_sensitivity_sq,
 )
-from summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
-from ensemble import load_ensemble  # noqa: E402
+from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
+from sbiocc.ensemble import load_ensemble  # noqa: E402
 
 
 def is_ensemble_dir(model_dir):
@@ -76,6 +76,28 @@ def is_ensemble_dir(model_dir):
     return os.path.exists(os.path.join(model_dir, "ensemble.json")) or bool(
         glob.glob(os.path.join(model_dir, "member_*"))
     )
+
+
+def trained_sigma_max(model_dir, default=0.10):
+    """sigma_max the model was trained with, from its config.
+
+    The measurement-noise scale has to be identical in three places -- the
+    simulator that generates the observation, the MCMC likelihood, and the
+    trained network -- or MCMC and SBI agree with each other while both miss the
+    truth. ExoplanetSimulator's own default (0.30) is NOT the value the training
+    data use (gen_sim_config writes 0.10), so it must be read from the config
+    rather than left to fall through.
+    """
+    for cand in (
+        os.path.join(model_dir, "config.json"),
+        os.path.join(model_dir, "member_00", "config.json"),
+    ):
+        if os.path.exists(cand):
+            with open(cand) as fh:
+                return json.load(fh).get("fixed_params", {}).get(
+                    "sigma_max", default
+                )
+    return default
 
 
 # ─── Simulate data ───────────────────────────────────────────────────
@@ -101,7 +123,7 @@ def simulate_observation(sim, theta_vec, n_stars_total, n_stars):
 
 def run_mcmc(
     observed, star_mask, completeness, c_radii, c_pers, rp_bin_edges,
-    free_params, fixed, n_walkers=32, n_steps=5000, burn=1000,
+    free_params, fixed, n_walkers=32, n_steps=5000, burn=1000, sigma_max=0.10,
 ):
     """Run emcee MCMC and return flat posterior samples."""
     C_kr = precompute_sensitivity(completeness, star_mask)
@@ -109,7 +131,7 @@ def run_mcmc(
 
     log_prob_fn = make_log_prob(
         free_params, fixed, rp_bin_edges, c_radii, c_pers, C_kr, observed,
-        C2_kr=C2_kr,
+        C2_kr=C2_kr, sigma_max=sigma_max,
     )
 
     n_params = len(free_params)
@@ -416,6 +438,14 @@ if __name__ == "__main__":
         "mixture posterior. Auto-detected when model_dir holds ensemble.json or "
         "member_* subdirectories.",
     )
+    parser.add_argument(
+        "--sigma_max",
+        type=float,
+        default=None,
+        help="Measurement-noise scale for the simulator and the MCMC "
+        "likelihood. Defaults to the value the model was trained with, read "
+        "from its config; override only to test sensitivity to it.",
+    )
     parser.add_argument("--n_walkers", type=int, default=32)
     parser.add_argument("--n_steps", type=int, default=5000)
     parser.add_argument("--burn", type=int, default=1000)
@@ -467,9 +497,19 @@ if __name__ == "__main__":
     n_stars_total = completeness.shape[0]
     print(f"Completeness cube: {completeness.shape} ({n_stars_total} stars)")
 
+    # Measurement-noise scale, taken from the trained model so the simulator,
+    # the MCMC likelihood, and the network all assume the same value.
+    sigma_max = (
+        args.sigma_max
+        if args.sigma_max is not None
+        else trained_sigma_max(args.model_dir)
+    )
+    print(f"sigma_max:   {sigma_max} (from {args.model_dir}/config.json)")
+
     # Build simulator with fixed params (ExoplanetSimulator expects fixed_<name> kwargs)
     sim = ExoplanetSimulator(
         n_stars_total, completeness, c_radii, c_pers, rp_bin_edges,
+        sigma_max=sigma_max,
         **{f"fixed_{k}": v for k, v in fixed.items()},
     )
 
@@ -530,6 +570,7 @@ if __name__ == "__main__":
                 planet_hist.flatten(), star_mask, completeness, c_radii, c_pers,
                 rp_bin_edges, free_params, fixed,
                 n_walkers=args.n_walkers, n_steps=args.n_steps, burn=args.burn,
+                sigma_max=sigma_max,
             )
             t_mcmc = time.time() - t0
             print(f"MCMC: {mcmc_samples.shape[0]} samples in {t_mcmc:.1f}s")
@@ -569,6 +610,7 @@ if __name__ == "__main__":
                 seed=seed,
                 ensemble=use_ensemble,
                 n_members=len(workflow.members) if use_ensemble else 1,
+                sigma_max=sigma_max,
             )
 
             # Plot

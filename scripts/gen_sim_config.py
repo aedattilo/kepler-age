@@ -29,7 +29,7 @@ import os
 
 import numpy as np
 
-from model_configs import MODELS, MODEL_ORDER, DEFAULTS, _PARAM_ORDER
+from sbiocc.model_configs import MODELS, MODEL_ORDER, DEFAULTS, _PARAM_ORDER
 
 
 def _fixed_params_for_sim(cfg, extra_fixed=None):
