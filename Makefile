@@ -1,12 +1,9 @@
-SRC = exoplanet_simulator.py \
-      helper_funcs.py occ_model.py model_configs.py \
-      summary_network.py sbc.py sbc_gap.py sbc_sandbox.py \
-      plot_recovery_gap.py plot_recovery_sandbox.py \
-      train_occ_rate_sweep.py plot_occ_rate_sweep.py \
-      train.py eval_nstars.py plot_nstars_sweep.py \
-      gen_sim_config.py \
-      infer.py mc_age_cut.py \
-      power_analysis.py
+SRC = src/sbiocc/exoplanet_simulator.py src/sbiocc/helper_funcs.py \
+      src/sbiocc/occ_model.py src/sbiocc/model_configs.py \
+      src/sbiocc/model_io.py src/sbiocc/summary_network.py \
+      scripts/sbc.py scripts/train.py scripts/eval_nstars.py \
+      scripts/gen_sim_config.py scripts/infer.py scripts/mc_age_cut.py \
+      scripts/power_analysis.py plotting/plot_nstars_sweep.py
 
 .PHONY: check format lint typecheck test test-slow
 
@@ -22,7 +19,7 @@ typecheck:
 	mypy --ignore-missing-imports $(SRC)
 
 test:
-	pytest -m "not slow" --cov=. --cov-report=term-missing
+	pytest -m "not slow" --cov=sbiocc --cov-report=term-missing
 
 test-slow:
-	pytest --cov=. --cov-report=term-missing
+	pytest --cov=sbiocc --cov-report=term-missing
