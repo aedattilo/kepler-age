@@ -112,7 +112,9 @@ python scripts/gen_sim_config.py sweep  $STELLAR $COMP configs/    # all models
 ```bash
 julia --project=. -t auto simulate_training.jl configs/$MODEL.json data/
 # or all five models:
-./gen_sweep_data.sh data/
+for m in 2param 3param 4param 5param 6param; do
+    julia --project=. -t auto simulate_training.jl configs/$m.json data/
+done
 ```
 
 This writes `data/{model}_train.h5` and `data/{model}_val.h5`. The 6param set

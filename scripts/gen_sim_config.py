@@ -20,7 +20,7 @@ Examples
 
     # All sweep configs
     python gen_sim_config.py sweep stars.csv comp.fits.gz sweep_configs/
-    # Then use gen_sweep_data.sh to batch-run Julia
+    # Then run simulate_training.jl on each generated config
 """
 
 import argparse
