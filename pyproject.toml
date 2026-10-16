@@ -32,6 +32,3 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 sbiocc = ["model_configs.json"]
-
-[tool.black]
-line-length = 100

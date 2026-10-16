@@ -44,7 +44,6 @@ from sbiocc.model_io import load_trained_model  # noqa: E402
 from sbiocc.model_configs import core_prior_bounds  # noqa: E402
 from sbiocc import occ_model as om  # noqa: E402
 
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Evaluate trained model recovery at each fixed n_stars."
