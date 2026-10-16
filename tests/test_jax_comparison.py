@@ -13,7 +13,6 @@ For cross-backend speed comparison run this file under each backend:
 """
 
 import os
-import sys
 import time
 
 import numpy as np
@@ -22,7 +21,6 @@ import pytest
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from constants import N_PERIOD, N_RADIUS, N_RP_BINS
 
@@ -79,7 +77,7 @@ def comp_rad_bins():
 class TestSummaryEncoderDense:
 
     def test_output_shape(self, rp_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoderDense
+        from sbiocc.summary_network import SummaryEncoderDense
         net = SummaryEncoderDense(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,
@@ -88,7 +86,7 @@ class TestSummaryEncoderDense:
         assert out.shape == (BATCH, 64)
 
     def test_output_valid(self, rp_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoderDense
+        from sbiocc.summary_network import SummaryEncoderDense
         net = SummaryEncoderDense(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,
@@ -98,7 +96,7 @@ class TestSummaryEncoderDense:
         assert np.all(np.abs(out) <= 1.0 + 1e-5), "tanh output outside [-1, 1]"
 
     def test_deterministic(self, rp_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoderDense
+        from sbiocc.summary_network import SummaryEncoderDense
         net = SummaryEncoderDense(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,
@@ -109,7 +107,7 @@ class TestSummaryEncoderDense:
         np.testing.assert_array_equal(out1, out2)
 
     def test_timing(self, rp_bin_edges, comp_rad_bins, capsys):
-        from summary_network import SummaryEncoderDense
+        from sbiocc.summary_network import SummaryEncoderDense
         net = SummaryEncoderDense(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,
@@ -132,7 +130,7 @@ class TestSummaryEncoderDense:
 class TestSummaryEncoderGap:
 
     def test_output_shape(self, gap_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoderGap
+        from sbiocc.summary_network import SummaryEncoderGap
         net = SummaryEncoderGap(
             planet_rad_bins=gap_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=2, comp_shape=COMP_SHAPE, output_dim=16,
@@ -141,7 +139,7 @@ class TestSummaryEncoderGap:
         assert out.shape == (BATCH, 16)
 
     def test_output_valid(self, gap_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoderGap
+        from sbiocc.summary_network import SummaryEncoderGap
         net = SummaryEncoderGap(
             planet_rad_bins=gap_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=2, comp_shape=COMP_SHAPE, output_dim=16,
@@ -158,7 +156,7 @@ class TestSummaryEncoderGap:
 class TestSummaryEncoder:
 
     def test_output_shape(self, rp_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoder
+        from sbiocc.summary_network import SummaryEncoder
         net = SummaryEncoder(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,
@@ -167,7 +165,7 @@ class TestSummaryEncoder:
         assert out.shape == (BATCH, 64)
 
     def test_output_valid(self, rp_bin_edges, comp_rad_bins):
-        from summary_network import SummaryEncoder
+        from sbiocc.summary_network import SummaryEncoder
         net = SummaryEncoder(
             planet_rad_bins=rp_bin_edges, comp_rad_bins=comp_rad_bins,
             planet_shape=N_RP_BINS, comp_shape=COMP_SHAPE, output_dim=64,

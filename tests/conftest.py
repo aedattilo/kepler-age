@@ -12,11 +12,10 @@ import numpy as np
 import pytest
 
 # Allow importing from parent directory and from tests/ directory
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from constants import N_PERIOD, N_RADIUS, N_RP_BINS, N_STARS
-from exoplanet_simulator import ExoplanetSimulator
+from sbiocc.exoplanet_simulator import ExoplanetSimulator
 
 
 @pytest.fixture(scope="session")

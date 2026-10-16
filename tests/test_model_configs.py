@@ -3,15 +3,12 @@ Tests for model_configs.py — validates that all model configurations are
 internally consistent and compatible with ExoplanetSimulator.
 """
 
-import sys
-import os
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from model_configs import (
+from sbiocc.model_configs import (
     MODELS,
     MODEL_ORDER,
     MODEL_LABELS,
@@ -21,7 +18,7 @@ from model_configs import (
     DEFAULTS,
     _PARAM_ORDER,
 )
-from exoplanet_simulator import ExoplanetSimulator, _PARAM_NAMES
+from sbiocc.exoplanet_simulator import ExoplanetSimulator, _PARAM_NAMES
 from constants import N_PERIOD, N_RADIUS, N_STARS
 
 

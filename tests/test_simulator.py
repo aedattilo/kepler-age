@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from constants import N_PERIOD, N_RADIUS, N_RP_BINS, N_STARS
-from exoplanet_simulator import ExoplanetSimulator
+from sbiocc.exoplanet_simulator import ExoplanetSimulator
 
 
 # ---------------------------------------------------------------------------

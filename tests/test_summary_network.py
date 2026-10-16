@@ -6,7 +6,6 @@ Run with `make test-slow` or `pytest -m slow`.
 """
 
 import os
-import sys
 
 import numpy as np
 import pytest
@@ -14,7 +13,6 @@ import pytest
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from constants import N_PERIOD, N_RADIUS, N_RP_BINS, N_STARS
 
@@ -43,7 +41,7 @@ def _make_summary_vars(batch, planet_size):
 
 @pytest.fixture(scope="module")
 def encoder_conv():
-    from summary_network import SummaryEncoder
+    from sbiocc.summary_network import SummaryEncoder
 
     rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
     comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
@@ -103,7 +101,7 @@ def test_conv_resample_nonnegative(encoder_conv):
 
 @pytest.fixture(scope="module")
 def encoder_dense():
-    from summary_network import SummaryEncoderDense
+    from sbiocc.summary_network import SummaryEncoderDense
 
     rp_bin_edges = np.geomspace(1.0, 4.0, N_RP_BINS + 1)
     comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)
@@ -170,7 +168,7 @@ def test_dense_resample_shape(encoder_dense):
 
 @pytest.fixture(scope="module")
 def encoder_gap():
-    from summary_network import SummaryEncoderGap
+    from sbiocc.summary_network import SummaryEncoderGap
 
     rp_bin_edges = np.array([1.0, 1.8, 4.0])
     comp_rad_bins = np.geomspace(0.5, 32, N_RADIUS)

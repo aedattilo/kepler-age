@@ -8,13 +8,10 @@ All tests are pure NumPy — no Keras or BayesFlow needed.
 
 import numpy as np
 import pytest
-import sys
-import os
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from constants import N_PERIOD, N_RADIUS, N_STARS
-from exoplanet_simulator import ExoplanetSimulator
+from sbiocc.exoplanet_simulator import ExoplanetSimulator
 
 N_RP_BINS_GAP = 2       # [1.0, 1.8, 4.0]
 N_RP_BINS_SANDBOX = 16  # geomspace(1.0, 4.0, 17)
