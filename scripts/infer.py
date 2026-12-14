@@ -15,7 +15,8 @@ Usage
 Positional arguments
 --------------------
 stellar_fname   CSV of master stellar catalog (same file used for training).
-comp_fname      FITS completeness cube (same file used for training).
+comp_fname      FITS completeness cube with Kepler IDs in its "kiclist" column.
+                Cube rows are matched to the stellar catalog by ID.
 planet_fname    CSV of detected planets.  Must have a column that identifies
                 the host star (matched against the stellar catalog).
 model_dir       Directory produced by train.py (contains model.keras and
@@ -41,7 +42,6 @@ ppc.png                 Posterior predictive check — observed histogram vs
 """
 
 import argparse
-import json
 import os
 import sys
 
@@ -68,13 +68,13 @@ os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 if "KERAS_BACKEND" not in os.environ:
     os.environ["KERAS_BACKEND"] = "tensorflow"
 
-import tensorflow as tf  # noqa: E402
-import bayesflow as bf  # noqa: E402
-
-from sbiocc.summary_network import SummaryEncoderDense, SummaryEncoderGap  # noqa: E402
 from sbiocc.exoplanet_simulator import ExoplanetSimulator  # noqa: E402
+from sbiocc.ensemble import load_ensemble  # noqa: E402
+from sbiocc.model_io import load_trained_model  # noqa: E402
+from aligned.cube_align import load_aligned_completeness  # noqa: E402
 
 _NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488"]
+MIN_COMPLETENESS = 1e-6
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +88,7 @@ def load_completeness(comp_fname: str):
     hdr = hdulist[0].header
     c_pers = np.geomspace(hdr["MINPER"], hdr["MAXPER"], hdr["NPER"])
     c_radii = np.geomspace(hdr["MINRP"], hdr["MAXRP"], hdr["NRP"])
-    probtot[probtot < 1e-6] = 1e-6
+    probtot[probtot < MIN_COMPLETENESS] = MIN_COMPLETENESS
     return probtot, c_pers, c_radii
 
 
@@ -405,12 +405,22 @@ def plot_comparison_ppc(
 # ---------------------------------------------------------------------------
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Inference on real planet data.")
+def main(*, use_ensemble: bool = False) -> None:
+    model_type = "ensemble" if use_ensemble else "single model"
+    parser = argparse.ArgumentParser(
+        description=f"Inference on real planet data with a trained {model_type}."
+    )
     parser.add_argument("stellar_fname")
     parser.add_argument("comp_fname")
     parser.add_argument("planet_fname")
-    parser.add_argument("model_dir")
+    parser.add_argument(
+        "model_dir",
+        help=(
+            "Ensemble directory containing member_XX subdirectories."
+            if use_ensemble
+            else "Model directory containing model.keras and config.json."
+        ),
+    )
     parser.add_argument("--star_id_col", default="KIC")
     parser.add_argument("--planet_rad_col", default="koi_prad")
     parser.add_argument(
@@ -461,36 +471,31 @@ def main():
     out_dir = args.out_dir or args.model_dir
     os.makedirs(out_dir, exist_ok=True)
 
-    # ------------------------------------------------------------------
-    # Load config saved by train.py
-    # ------------------------------------------------------------------
-    config_path = os.path.join(args.model_dir, "config.json")
-    if not os.path.exists(config_path):
-        sys.exit(
-            f"config.json not found in {args.model_dir}. "
-            "Re-run train.py with the latest code to generate it."
+    master_df = pd.read_csv(args.stellar_fname)
+    n_stars_total = len(master_df)
+    completeness, c_pers, c_radii = load_aligned_completeness(
+        args.comp_fname, master_df, id_col=args.star_id_col
+    )
+    if use_ensemble:
+        workflow, sim, cfg = load_ensemble(
+            args.model_dir, completeness, c_radii, c_pers, n_stars_total
         )
-    with open(config_path) as f:
-        cfg = json.load(f)
+    else:
+        # Preserve the completeness floor used for single-model inference.
+        completeness[completeness < MIN_COMPLETENESS] = MIN_COMPLETENESS
+        workflow, sim, cfg = load_trained_model(
+            args.model_dir, completeness, c_radii, c_pers, n_stars_total
+        )
+        print(f"Loaded weights from {os.path.join(args.model_dir, 'model.keras')}")
 
     rp_bin_edges = np.array(cfg["rp_bin_edges"])
     theta_labels = cfg["theta_labels"]
-    fixed_params = cfg["fixed_params"]
-    cf_depth = cfg["cf_depth"]
-    o_dim = cfg["output_dim"]
-    summary_cls = cfg["summary_cls"]
+    n_params = len(theta_labels)
     model_name = cfg["model_name"]
 
     print(f"Model:        {model_name}")
     print(f"Parameters:   {theta_labels}")
-    print(f"Fixed params: {fixed_params}")
-
-    # ------------------------------------------------------------------
-    # Load stellar catalog and completeness
-    # ------------------------------------------------------------------
-    master_df = pd.read_csv(args.stellar_fname)
-    completeness, c_pers, c_radii = load_completeness(args.comp_fname)
-    n_stars_total = len(master_df)
+    print(f"Fixed params: {cfg['fixed_params']}")
     print(f"Master catalog: {n_stars_total} stars")
     print(f"Completeness cube: {completeness.shape}")
 
@@ -538,109 +543,10 @@ def main():
     print(f"Planet histogram:     {planet_hist}")
 
     # ------------------------------------------------------------------
-    # Build simulator (needed for PPC and context mask)
-    # ------------------------------------------------------------------
-    sim = ExoplanetSimulator(
-        n_stars_total,
-        completeness,
-        c_radii,
-        c_pers,
-        rp_bin_edges,
-        **fixed_params,
-    )
-
-    # ------------------------------------------------------------------
-    # Rebuild workflow and load trained weights
-    # ------------------------------------------------------------------
-    planet_shape = len(rp_bin_edges) - 1
-    comp_shape = (len(c_pers), len(c_radii))
-    summary_kwargs = dict(
-        planet_rad_bins=rp_bin_edges,
-        comp_rad_bins=c_radii,
-        planet_shape=planet_shape,
-        comp_shape=comp_shape,
-        output_dim=o_dim,
-    )
-    if summary_cls == "gap":
-        summary_net = SummaryEncoderGap(**summary_kwargs)
-    else:
-        summary_net = SummaryEncoderDense(**summary_kwargs)
-
-    adapter = (
-        bf.adapters.Adapter()
-        .convert_dtype(from_dtype="float64", to_dtype="float32")
-        .concatenate(
-            ["x_planets", "x_comp", "x_comp_std", "n_stars", "n_planets"],
-            into="summary_variables",
-        )
-        .rename("theta", "inference_variables")
-    )
-
-    inference_net = bf.networks.CouplingFlow(depth=cf_depth, transform="affine")
-
-    # We need a minimal simulator for BasicWorkflow; the prior_fn is only used
-    # for shape inference, not for sampling during infer.py.
-    prior_lower = np.array(cfg["prior_lower"])
-    prior_upper = np.array(cfg["prior_upper"])
-
-    def _dummy_prior():
-        return dict(theta=np.random.uniform(prior_lower, prior_upper))
-
-    def _dummy_meta():
-        c = np.zeros(n_stars_total, dtype=bool)
-        c[stellar_df.index.values] = True
-        return dict(context=np.packbits(c))
-
-    def _dummy_likelihood(theta, context):
-        h, ac, sc, ns = sim(theta, context.flatten())
-        return dict(
-            x_planets=h.flatten(),
-            x_comp=ac.flatten(),
-            x_comp_std=sc.flatten(),
-            n_stars=ns,
-            n_planets=int(h.sum()),
-        )
-
-    dummy_simulator = bf.make_simulator([_dummy_prior, _dummy_meta, _dummy_likelihood])
-
-    workflow = bf.BasicWorkflow(
-        simulator=dummy_simulator,
-        adapter=adapter,
-        inference_network=inference_net,
-        summary_network=summary_net,
-        standardize="inference_variables",
-    )
-
-    # Warm up the workflow (builds weights) then load saved model
-    model_path = os.path.join(args.model_dir, "model.keras")
-    if not os.path.exists(model_path):
-        sys.exit(f"model.keras not found in {args.model_dir}")
-
-    # Build the Keras model before loading weights.
-    # Run the adapter with strict=True to get adapted shapes, then call
-    # approximator.build() explicitly so Keras knows the summary_variables
-    # shape before load_weights is called.
-    _dummy_batch = {
-        "theta": np.zeros((1, len(prior_lower)), dtype=np.float64),
-        "context": np.packbits(np.zeros(n_stars_total, dtype=bool))[np.newaxis],
-        "x_planets": np.zeros((1, planet_shape), dtype=np.float64),
-        "x_comp": avg_comp.flatten()[np.newaxis].astype(np.float64),
-        "x_comp_std": std_comp.flatten()[np.newaxis].astype(np.float64),
-        "n_stars": np.array([[float(n_stars_out)]]),
-        "n_planets": np.array([[float(n_planets)]]),
-    }
-    adapted = workflow.approximator.adapter(_dummy_batch, strict=True)
-    workflow.approximator.build(
-        {k: tf.TensorShape(v.shape) for k, v in adapted.items()}
-    )
-    workflow.approximator.load_weights(model_path)
-    print(f"Loaded weights from {model_path}")
-
-    # ------------------------------------------------------------------
     # Run posterior inference
     # ------------------------------------------------------------------
     observation = {
-        "theta": np.zeros((1, len(prior_lower)), dtype=np.float64),  # placeholder
+        "theta": np.zeros((1, n_params), dtype=np.float64),  # placeholder
         "context": context[np.newaxis],
         "x_planets": planet_hist.flatten()[np.newaxis].astype(np.float64),
         "x_comp": avg_comp.flatten()[np.newaxis].astype(np.float64),
@@ -651,7 +557,7 @@ def main():
 
     print(f"Sampling {args.n_post} posterior draws...", flush=True)
     result = workflow.sample(conditions=observation, num_samples=args.n_post)
-    post_samples = np.array(result["theta"]).reshape(args.n_post, len(prior_lower))
+    post_samples = np.array(result["theta"]).reshape(args.n_post, n_params)
 
     # ------------------------------------------------------------------
     # Summary statistics
@@ -744,7 +650,7 @@ def main():
             print(f"Planet histogram: {planet_hist2}")
 
             obs2 = {
-                "theta": np.zeros((1, len(prior_lower)), dtype=np.float64),
+                "theta": np.zeros((1, n_params), dtype=np.float64),
                 "context": context2[np.newaxis],
                 "x_planets": planet_hist2.flatten()[np.newaxis].astype(np.float64),
                 "x_comp": avg_comp2.flatten()[np.newaxis].astype(np.float64),
@@ -754,9 +660,7 @@ def main():
             }
             print(f"Sampling {args.n_post} posterior draws for sample 2...", flush=True)
             result2 = workflow.sample(conditions=obs2, num_samples=args.n_post)
-            post_samples2 = np.array(result2["theta"]).reshape(
-                args.n_post, len(prior_lower)
-            )
+            post_samples2 = np.array(result2["theta"]).reshape(args.n_post, n_params)
 
             print(f"\nPosterior summary ({args.label2}):")
             print(f"  {'Parameter':15s}  {'16%':>8}  {'50%':>8}  {'84%':>8}")
