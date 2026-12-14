@@ -2,7 +2,7 @@
 Integration tests for SummaryEncoder, SummaryEncoderDense, and SummaryEncoderGap.
 
 All tests are marked @pytest.mark.slow (require Keras/TensorFlow).
-Run with `make test-slow` or `pytest -m slow`.
+Run with `pytest -m slow`.
 """
 
 import os
